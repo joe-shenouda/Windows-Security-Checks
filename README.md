@@ -1,8 +1,45 @@
 # Windows-Security-Checks
 
-This PowerShell script performs security checks on a Windows system, checking for Windows Defender status, firewall status, user account control (UAC) settings, automatic updates, BitLocker status, guest account status, network sharing, PowerShell execution policy, Secure Boot, SMBv1, RDP, Local Administrator Password Solution (LAPS), and audit policy. The script generates a report with the results and outputs it to a text file. This tool can be used to quickly check the security posture of a Windows system and identify any potential issues that need to be addressed. Use at your own risk.
+A PowerShell script that checks the security posture of a Windows system and writes the result to a text report. It covers platform security, endpoint protection, access control and policy hardening, and it is built for Windows 11.
 
 Created by Joe Shenouda (www.shenouda.nl)
+
+## What it checks
+
+**Core platform security**
+
+- Secure Boot, and whether the firmware is trusted.
+- Memory integrity (virtualization-based security) and whether it can be enforced on UEFI firmware.
+- Credential Guard, and LSA protection as a partial mitigation.
+- TPM 2.0 presence, readiness and activation.
+- BitLocker encryption on the system drive.
+- User Account Control, including the secure desktop prompt.
+
+**Protection**
+
+- Windows Defender antivirus status.
+- Defender hardening: tamper protection, potentially unwanted application blocking, network protection, cloud protection and signature age.
+- Attack Surface Reduction rules, with the critical rules called out individually.
+- Controlled Folder Access, the ransomware protection for protected folders.
+- Windows Firewall, per profile.
+- Windows Update: service state, automatic update policy and the number of pending updates through the update COM API.
+
+**Access control**
+
+- The Guest account.
+- Non-administrative network shares.
+- Remote Desktop: Network Level Authentication, the RDP-TLS security layer, minimum encryption level and the listening port.
+- LAPS: Windows LAPS with encryption required, and detection of the legacy AdmPwd module.
+- Windows Hello for Business.
+
+**Policy and hardening**
+
+- PowerShell execution policy, including any effective Bypass or Unrestricted policy.
+- SMBv1.
+- SMB signing and encryption on both the client and the server.
+- Audit policy for Logon/Logoff events.
+
+Each check reports one of four results: Good, Bad, Warning or Error. The script also writes a full report to a timestamped text file.
 
 ## Usage
 
@@ -11,6 +48,8 @@ Created by Joe Shenouda (www.shenouda.nl)
 3. Navigate to the directory where the script is saved.
 4. Run the script using the command `PowerShell.exe -ExecutionPolicy Bypass -File "C:\path\to\check.ps1"`.
 5. Follow the prompts.
+
+The script needs an elevated session, and it uses the Defender and SMB cmdlets, so run it on Windows 11 with the Defender client and the SMB server feature present.
 
 ## Support
 
