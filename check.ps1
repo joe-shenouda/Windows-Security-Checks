@@ -1,13 +1,30 @@
 # Windows-Security-Checks
 # Security posture checks for Windows 11.
 # Run from an elevated PowerShell session.
+#
+# Usage examples:
+#   .\check.ps1
+#   .\check.ps1 -OutputDir C:\Reports -Format Text,Html,Json -OpenReport
+#   .\check.ps1 -Demo            # generate a sample report without touching the system (no admin needed)
+
+[CmdletBinding()]
+param(
+    [switch]$Demo,
+    [string]$OutputDir = ".",
+    [ValidateSet('Text', 'Html', 'Json')]
+    [string[]]$Format = @('Text', 'Html'),
+    [switch]$OpenReport,
+    [switch]$NoPause
+)
 
 # --- Administrator check ---
 
-if (-NOT ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
-    Write-Host "Administrator privileges are required for this script. Please run the script as an Administrator." -ForegroundColor Red
-    Read-Host "Press Enter to exit..."
-    exit
+if (-not $Demo) {
+    if (-NOT ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
+        Write-Host "Administrator privileges are required for this script. Please run the script as an Administrator." -ForegroundColor Red
+        if (-not $NoPause) { Read-Host "Press Enter to exit..." }
+        exit
+    }
 }
 
 # --- Helpers ---
@@ -602,51 +619,132 @@ function Get-AuditPolicyStatus {
 
 # --- Main script ---
 
-Write-Host "Running Windows Security Checks..." -ForegroundColor Cyan
+$scriptVersion = '2.0'
 
-$coreChecks = @(
-    Get-SecureBootStatus
-    Get-MemoryIntegrityStatus
-    Get-CredentialGuardStatus
-    Get-TpmStatus
-    Get-BitLockerStatus
-    Get-UACStatus
-)
+function Get-RemediationHint {
+    param([string]$Name)
+    $rules = @(
+        @('*Memory Integrity*', 'Turn on Memory integrity under Windows Security > Device security > Core isolation.'),
+        @('*Credential Guard*', 'Enable Credential Guard via Group Policy: Computer Configuration > Administrative Templates > System > Device Guard > Turn on Virtualization Based Security.'),
+        @('*Secure Boot*', 'Enable Secure Boot in UEFI/BIOS settings (turn off CSM/Legacy boot first).'),
+        @('*TPM*', 'Enable TPM 2.0 in UEFI firmware; clear and re-own it in tpm.msc if it is not ready.'),
+        @('*BitLocker*', 'Enable BitLocker for the system drive (Settings > Privacy and security > Device encryption) or run manage-bde -on C:.'),
+        @('*User Account Control*', 'Set UAC to the second-highest level and keep the secure desktop prompt enabled (User Accounts > Change User Account Control settings).'),
+        @('*Defender (enhanced)*', 'Turn on tamper protection, PUA blocking, network protection and cloud protection in Windows Security > Virus and threat protection.'),
+        @('*Defender*', 'Enable Microsoft Defender Antivirus real-time protection and keep signatures current.'),
+        @('*Attack Surface Reduction*', 'Enable the recommended ASR rules in Microsoft Defender (Block mode).'),
+        @('*Controlled Folder Access*', 'Enable Controlled folder access under Windows Security > Virus and threat protection > Ransomware protection.'),
+        @('*Firewall*', 'Turn on Windows Defender Firewall for the Domain, Private and Public profiles and limit inbound allow rules.'),
+        @('*Windows Update*', 'Set Windows Update to automatic and install pending updates (Settings > Windows Update).'),
+        @('*Guest Account*', 'Disable the built-in Guest account: net user Guest /active:no'),
+        @('*Network Sharing*', 'Remove non-administrative SMB shares: review Get-SmbShare, then Remove-SmbShare for anything not needed.'),
+        @('*Remote Desktop*', 'Disable RDP if you do not need it, or require Network Level Authentication and the TLS security layer.'),
+        @('*LAPS*', 'Deploy Windows LAPS (Entra or on-prem AD) with password encryption and remove the legacy AdmPwd client.'),
+        @('*Windows Hello*', 'Enable Windows Hello for Business under Settings > Accounts > Sign-in options.'),
+        @('*Execution Policy*', 'Set a sensible execution policy: Set-ExecutionPolicy RemoteSigned (CurrentUser or LocalMachine).'),
+        @('*SMBv1*', 'Disable SMBv1: Disable-WindowsOptionalFeature -Online -FeatureName smb1protocol'),
+        @('*SMB Signing*', 'Require SMB signing and encryption on client and server (Set-SmbClientConfiguration / Set-SmbServerConfiguration with -RequireSecuritySignature and -EncryptData).'),
+        @('*Audit Policy*', 'Enable Logon/Logoff audit policy: auditpol /set /subcategory:Logon /success:enable /failure:enable')
+    )
+    foreach ($rule in $rules) {
+        if ($Name -like $rule[0]) { return $rule[1] }
+    }
+    return ''
+}
 
-$protectionChecks = @(
-    Get-DefenderStatus
-    Get-DefenderEnhancedStatus
-    Get-ASRStatus
-    Get-ControlledFolderAccessStatus
-    Get-FirewallStatus
-    Get-WindowsUpdateStatus
-)
+function Get-GradeBand {
+    param([int]$Score)
+    if ($Score -ge 90) { return @{ Grade = 'A'; Label = 'Excellent'; Color = 'Green' } }
+    if ($Score -ge 80) { return @{ Grade = 'B'; Label = 'Good'; Color = 'Green' } }
+    if ($Score -ge 70) { return @{ Grade = 'C'; Label = 'Fair'; Color = 'Yellow' } }
+    if ($Score -ge 60) { return @{ Grade = 'D'; Label = 'Weak'; Color = 'Yellow' } }
+    return @{ Grade = 'F'; Label = 'Critical'; Color = 'Red' }
+}
 
-$accessChecks = @(
-    Get-GuestAccountStatus
-    Get-NetworkSharingStatus
-    Get-RDPStatus
-    Get-LAPSStatus
-    Get-WindowsHelloStatus
-)
+# --- Collection ---
 
-$hardeningChecks = @(
-    Get-ExecutionPolicyStatus
-    Get-SMBv1Status
-    Get-SMBSigningStatus
-    Get-AuditPolicyStatus
-)
+$hostName = if ($env:COMPUTERNAME) { $env:COMPUTERNAME } else { 'Unknown host' }
 
-$groups = @(
-    @{ Title = 'Core platform security'; Checks = $coreChecks },
-    @{ Title = 'Protection'; Checks = $protectionChecks },
-    @{ Title = 'Access control'; Checks = $accessChecks },
-    @{ Title = 'Policy and hardening'; Checks = $hardeningChecks }
-)
+if (-not $Demo) {
+    Write-Host ""
+    Write-Host "  +==========================================================+" -ForegroundColor DarkCyan
+    Write-Host "  |    W I N D O W S   S E C U R I T Y   C H E C K S         |" -ForegroundColor Cyan
+    Write-Host "  |    Windows 11 hardening audit  -  v$scriptVersion                 |" -ForegroundColor DarkGray
+    Write-Host "  +==========================================================+" -ForegroundColor DarkCyan
+    Write-Host ("   Host: " + $hostName + "   " + (Get-Date -Format 'yyyy-MM-dd HH:mm')) -ForegroundColor DarkGray
+    Write-Host ""
+    Write-Host "Running Windows Security Checks..." -ForegroundColor Cyan
 
-$results = @()
-foreach ($group in $groups) {
-    $results += $group.Checks
+    $coreChecks = @(
+        Get-SecureBootStatus
+        Get-MemoryIntegrityStatus
+        Get-CredentialGuardStatus
+        Get-TpmStatus
+        Get-BitLockerStatus
+        Get-UACStatus
+    )
+    $protectionChecks = @(
+        Get-DefenderStatus
+        Get-DefenderEnhancedStatus
+        Get-ASRStatus
+        Get-ControlledFolderAccessStatus
+        Get-FirewallStatus
+        Get-WindowsUpdateStatus
+    )
+    $accessChecks = @(
+        Get-GuestAccountStatus
+        Get-NetworkSharingStatus
+        Get-RDPStatus
+        Get-LAPSStatus
+        Get-WindowsHelloStatus
+    )
+    $hardeningChecks = @(
+        Get-ExecutionPolicyStatus
+        Get-SMBv1Status
+        Get-SMBSigningStatus
+        Get-AuditPolicyStatus
+    )
+    $groups = @(
+        @{ Title = 'Core platform security'; Checks = $coreChecks },
+        @{ Title = 'Protection'; Checks = $protectionChecks },
+        @{ Title = 'Access control'; Checks = $accessChecks },
+        @{ Title = 'Policy and hardening'; Checks = $hardeningChecks }
+    )
+}
+else {
+    Write-Host ""
+    Write-Host "  DEMO MODE - no system checks are performed; a sample report is generated." -ForegroundColor Yellow
+    $groups = @(
+        @{ Title = 'Core platform security'; Checks = @(
+            New-SecurityCheck -CheckName 'Secure Boot' -Status 'Good' -Message 'Secure Boot is enabled and the firmware is trusted.'
+            New-SecurityCheck -CheckName 'Memory Integrity (VBS)' -Status 'Bad' -Message 'Memory integrity (HVCI) is turned off.'
+            New-SecurityCheck -CheckName 'Credential Guard' -Status 'Warning' -Message 'Credential Guard is not running; LSA protection is the only mitigation.'
+            New-SecurityCheck -CheckName 'TPM' -Status 'Good' -Message 'TPM 2.0 is present, ready and enabled.'
+            New-SecurityCheck -CheckName 'BitLocker' -Status 'Good' -Message 'BitLocker is on for the system drive (XTS-AES 256, fully encrypted).'
+            New-SecurityCheck -CheckName 'User Account Control (UAC)' -Status 'Good' -Message 'UAC is enabled with the secure desktop prompt.'
+        ) },
+        @{ Title = 'Protection'; Checks = @(
+            New-SecurityCheck -CheckName 'Windows Defender' -Status 'Good' -Message 'Microsoft Defender Antivirus is enabled and running.'
+            New-SecurityCheck -CheckName 'Windows Defender (enhanced)' -Status 'Warning' -Message 'Tamper protection is on, but network protection is off.'
+            New-SecurityCheck -CheckName 'Attack Surface Reduction (ASR)' -Status 'Warning' -Message '3 critical ASR rules are not in Block mode.'
+            New-SecurityCheck -CheckName 'Controlled Folder Access' -Status 'Good' -Message 'Controlled folder access is enabled.'
+            New-SecurityCheck -CheckName 'Firewall' -Status 'Good' -Message 'Windows Firewall is enabled for all profiles.'
+            New-SecurityCheck -CheckName 'Windows Update' -Status 'Bad' -Message '4 updates are pending and automatic updates are disabled.'
+        ) },
+        @{ Title = 'Access control'; Checks = @(
+            New-SecurityCheck -CheckName 'Guest Account' -Status 'Good' -Message 'The built-in Guest account is disabled.'
+            New-SecurityCheck -CheckName 'Network Sharing' -Status 'Warning' -Message '1 non-administrative SMB share was found.'
+            New-SecurityCheck -CheckName 'Remote Desktop (RDP)' -Status 'Good' -Message 'RDP is disabled or requires NLA with the TLS layer.'
+            New-SecurityCheck -CheckName 'LAPS' -Status 'Bad' -Message 'Windows LAPS is not configured.'
+            New-SecurityCheck -CheckName 'Windows Hello for Business' -Status 'Good' -Message 'Windows Hello for Business is enrolled.'
+        ) },
+        @{ Title = 'Policy and hardening'; Checks = @(
+            New-SecurityCheck -CheckName 'PowerShell Execution Policy' -Status 'Warning' -Message 'The effective execution policy for the machine is Unrestricted.'
+            New-SecurityCheck -CheckName 'SMBv1' -Status 'Good' -Message 'SMBv1 is disabled.'
+            New-SecurityCheck -CheckName 'SMB Signing and Encryption' -Status 'Warning' -Message 'SMB signing is required for the server but not the client.'
+            New-SecurityCheck -CheckName 'Audit Policy (Logon/Logoff)' -Status 'Good' -Message 'Logon/Logoff audit policy records Success and Failure events.'
+        ) }
+    )
 }
 
 # --- Console output ---
@@ -655,7 +753,6 @@ Write-Host ([Environment]::NewLine + '--- Security Check Results ---' + [Environ
 
 foreach ($group in $groups) {
     Write-Host ("[" + $group.Title + "]") -ForegroundColor Cyan
-
     foreach ($result in $group.Checks) {
         $statusColor = switch ($result.Status) {
             'Good'    { 'Green' }
@@ -663,48 +760,310 @@ foreach ($group in $groups) {
             'Warning' { 'Yellow' }
             'Error'   { 'Magenta' }
         }
-
         Write-Host ("[" + $result.Status.ToUpper() + "]") -ForegroundColor $statusColor -NoNewline
         Write-Host (" " + $result.CheckName + ": " + $result.Message)
     }
-
     Write-Host ""
 }
 
-# --- Report generation ---
+# --- Score, categories and findings ---
 
-$reportContent = @"
-Security Report - $(Get-Date -Format "yyyy/MM/dd HH:mm")
-=======================================
-
-"@
-
+$weights = @{ Good = 1.0; Warning = 0.5; Bad = 0.0 }
+$counts = [ordered]@{ Good = 0; Warning = 0; Bad = 0; Error = 0 }
+$earned = 0.0
+$possible = 0.0
+$results = @()
 foreach ($group in $groups) {
-    $reportContent += @"
-[$($group.Title)]
-"@
-
-    foreach ($result in $group.Checks) {
-        $reportContent += @"
-
-Check:  $($result.CheckName)
-Status: $($result.Status)
-Info:   $($result.Message)
----------------------------------------
-"@
+    foreach ($r in $group.Checks) {
+        $results += $r
+        if ($counts.Contains($r.Status)) { $counts[$r.Status] = $counts[$r.Status] + 1 }
+        if ($weights.ContainsKey($r.Status)) {
+            $possible += 1.0
+            $earned += $weights[$r.Status]
+        }
     }
+}
+$score = if ($possible -gt 0) { [int][math]::Round(100.0 * $earned / $possible) } else { 0 }
+$band = Get-GradeBand -Score $score
 
-    $reportContent += @"
-
-"@
+$categorySummaries = @()
+$findingObjects = @()
+foreach ($group in $groups) {
+    $gEarned = 0.0
+    $gPossible = 0.0
+    $gIssues = 0
+    foreach ($r in $group.Checks) {
+        if ($weights.ContainsKey($r.Status)) {
+            $gPossible += 1.0
+            $gEarned += $weights[$r.Status]
+        }
+        if ($r.Status -ne 'Good') {
+            $gIssues++
+            $findingObjects += [PSCustomObject]@{
+                Category    = $group.Title
+                Name        = $r.CheckName
+                Status      = $r.Status
+                Message     = $r.Message
+                Remediation = (Get-RemediationHint -Name $r.CheckName)
+            }
+        }
+    }
+    $gScore = if ($gPossible -gt 0) { [int][math]::Round(100.0 * $gEarned / $gPossible) } else { 0 }
+    $categorySummaries += [PSCustomObject]@{ Title = $group.Title; Score = $gScore; Total = $group.Checks.Count; Issues = $gIssues }
 }
 
-$outputFile = "SecurityReport_$(Get-Date -Format yyyyMMdd_HHmmss).txt"
+$filled = [int][math]::Round($score / 5.0)
+$barText = ('#' * $filled) + ('-' * (20 - $filled))
+
+Write-Host "--- Security Score ---" -ForegroundColor Cyan
+Write-Host ("  [" + $barText + "]  " + $score + "/100   Grade " + $band.Grade + " (" + $band.Label + ")") -ForegroundColor $band.Color
+foreach ($cs in $categorySummaries) {
+    $catColor = if ($cs.Score -ge 80) { 'Green' } elseif ($cs.Score -ge 60) { 'Yellow' } else { 'Red' }
+    Write-Host ("  " + $cs.Title.PadRight(24) + " " + ([string]$cs.Score).PadLeft(3) + "/100   issues: " + $cs.Issues) -ForegroundColor $catColor
+}
+$badCount = $counts['Bad'] + $counts['Error']
+Write-Host ("  Result: " + $counts['Good'] + " good, " + $counts['Warning'] + " warning, " + $counts['Bad'] + " bad, " + $counts['Error'] + " error") -ForegroundColor Gray
+if ($findingObjects.Count -gt 0) {
+    Write-Host ""
+    Write-Host "--- Fix first ---" -ForegroundColor Cyan
+    $priority = $findingObjects | Sort-Object @{ Expression = { if ($_.Status -eq 'Bad') { 0 } elseif ($_.Status -eq 'Error') { 1 } else { 2 } } }
+    $top = @($priority | Select-Object -First 5)
+    foreach ($f in $top) {
+        $fc = if ($f.Status -eq 'Bad') { 'Red' } elseif ($f.Status -eq 'Error') { 'Magenta' } else { 'Yellow' }
+        Write-Host ("  [" + $f.Status.ToUpper() + "] " + $f.Name) -ForegroundColor $fc
+        if ($f.Remediation) { Write-Host ("        Fix: " + $f.Remediation) -ForegroundColor DarkGray }
+    }
+}
+Write-Host ""
+
+# --- Output folder and file names ---
+
 try {
-    Set-Content -Path $outputFile -Value $reportContent -ErrorAction Stop
-    Write-Host ("Security report saved to '" + $outputFile + "'") -ForegroundColor Green
+    if (-not (Test-Path -LiteralPath $OutputDir)) { New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null }
+    $OutputDir = (Resolve-Path -LiteralPath $OutputDir).Path
 } catch {
-    Write-Host ("Failed to save security report to '" + $outputFile + "'. Error: " + $_.Exception.Message) -ForegroundColor Red
+    Write-Host ("Could not use output directory '" + $OutputDir + "': " + $_.Exception.Message) -ForegroundColor Red
+    $OutputDir = (Get-Location).Path
+}
+$stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+$baseName = if ($Demo) { "SecurityReport_demo_" + $stamp } else { "SecurityReport_" + $stamp }
+$generatedAt = (Get-Date).ToString('o')
+
+# --- Report model ---
+
+$checkModels = @()
+foreach ($group in $groups) {
+    foreach ($r in $group.Checks) {
+        $checkModels += [ordered]@{
+            category    = $group.Title
+            name        = $r.CheckName
+            status      = $r.Status
+            message     = $r.Message
+            remediation = (Get-RemediationHint -Name $r.CheckName)
+        }
+    }
+}
+$reportObject = [ordered]@{
+    tool        = 'Windows-Security-Checks'
+    version     = $scriptVersion
+    generatedAt = $generatedAt
+    computer    = $hostName
+    demo        = [bool]$Demo
+    score       = $score
+    grade       = $band.Grade
+    rating      = $band.Label
+    counts      = $counts
+    categories  = $categorySummaries
+    checks      = $checkModels
+}
+$written = @()
+
+# --- Text report ---
+
+if ($Format -contains 'Text') {
+    $textPath = Join-Path $OutputDir ($baseName + ".txt")
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.AppendLine("Security Report - " + (Get-Date -Format "yyyy/MM/dd HH:mm"))
+    [void]$sb.AppendLine("=======================================")
+    [void]$sb.AppendLine("Host:  " + $hostName)
+    [void]$sb.AppendLine("Score: " + $score + "/100   Grade " + $band.Grade + " (" + $band.Label + ")")
+    [void]$sb.AppendLine("Counts: " + $counts['Good'] + " good, " + $counts['Warning'] + " warning, " + $counts['Bad'] + " bad, " + $counts['Error'] + " error")
+    [void]$sb.AppendLine("")
+    foreach ($group in $groups) {
+        [void]$sb.AppendLine("[" + $group.Title + "]")
+        foreach ($result in $group.Checks) {
+            [void]$sb.AppendLine("")
+            [void]$sb.AppendLine("Check:  " + $result.CheckName)
+            [void]$sb.AppendLine("Status: " + $result.Status)
+            [void]$sb.AppendLine("Info:   " + $result.Message)
+            $hint = Get-RemediationHint -Name $result.CheckName
+            if ($hint -and $result.Status -ne 'Good') { [void]$sb.AppendLine("Fix:    " + $hint) }
+            [void]$sb.AppendLine("---------------------------------------")
+        }
+        [void]$sb.AppendLine("")
+    }
+    try {
+        Set-Content -Path $textPath -Value $sb.ToString() -Encoding UTF8 -ErrorAction Stop
+        $written += $textPath
+        Write-Host ("Text report saved to '" + $textPath + "'") -ForegroundColor Green
+    } catch {
+        Write-Host ("Failed to save text report: " + $_.Exception.Message) -ForegroundColor Red
+    }
 }
 
-Read-Host "Press Enter to exit..."
+# --- JSON report ---
+
+if ($Format -contains 'Json') {
+    $jsonPath = Join-Path $OutputDir ($baseName + ".json")
+    try {
+        $reportObject | ConvertTo-Json -Depth 8 | Set-Content -Path $jsonPath -Encoding UTF8 -ErrorAction Stop
+        $written += $jsonPath
+        Write-Host ("JSON report saved to '" + $jsonPath + "'") -ForegroundColor Green
+    } catch {
+        Write-Host ("Failed to save JSON report: " + $_.Exception.Message) -ForegroundColor Red
+    }
+}
+
+# --- HTML report ---
+
+if ($Format -contains 'Html') {
+    $htmlPath = Join-Path $OutputDir ($baseName + ".html")
+    $htmlTemplate = @'
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows Security Report</title>
+<style>
+:root{--bg:#0b1120;--card:#111a2e;--line:#1e2a44;--text:#e5e7eb;--muted:#94a3b8;--good:#22c55e;--warn:#f59e0b;--bad:#ef4444;--err:#a855f7;--accent:#38bdf8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+.wrap{max-width:1060px;margin:0 auto;padding:28px 20px 60px}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+h1{margin:0;font-size:24px;letter-spacing:.2px}.sub{color:var(--muted);font-size:13px;margin-top:4px}
+.tag{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 10px}
+.demo{background:#3b2a00;color:#fbbf24;border-color:#78550a}
+.grid{display:grid;grid-template-columns:280px 1fr;gap:18px}
+@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.scorecard{text-align:center}
+.ring{width:180px;height:180px;border-radius:50%;margin:8px auto 12px;display:flex;align-items:center;justify-content:center;background:conic-gradient(var(--sc) calc(var(--score)*3.6deg), #1f2937 0)}
+.ring-inner{width:142px;height:142px;border-radius:50%;background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ring-inner b{font-size:44px;line-height:1}.ring-inner span{color:var(--muted);font-size:12px}
+.grade{font-size:15px;font-weight:600}
+.chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:10px}
+.chip{border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600}
+.c-good{background:#052e16;color:var(--good)}.c-warning{background:#3b2a00;color:var(--warn)}.c-bad{background:#3f0d0d;color:var(--bad)}.c-error{background:#2e1065;color:#c084fc}
+.cats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.cat{background:#0e1628;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.cat b{font-size:13px;display:block;margin-bottom:6px}
+.bar{height:7px;border-radius:6px;background:#1f2937;overflow:hidden}.bar i{display:block;height:100%;border-radius:6px}
+.cat small{color:var(--muted);font-size:12px}
+h2{font-size:16px;margin:24px 0 10px}
+.prio{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.prio li{border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:10px;padding:10px 12px;background:#0e1628}
+.prio li.bad{border-left-color:var(--bad)}.prio li.error{border-left-color:var(--err)}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:18px 0 12px}
+.btn{border:1px solid var(--line);background:#0e1628;color:var(--text);border-radius:999px;padding:6px 14px;font-size:13px;cursor:pointer}
+.btn.active{background:var(--accent);color:#04121f;border-color:var(--accent);font-weight:600}
+input[type=search]{flex:1;min-width:180px;background:#0e1628;border:1px solid var(--line);color:var(--text);border-radius:999px;padding:7px 14px;font-size:14px;outline:none}
+.group{margin-bottom:16px}
+.group h3{font-size:14px;color:var(--muted);margin:0 0 8px;text-transform:uppercase;letter-spacing:.8px}
+.row{display:grid;grid-template-columns:86px 210px 1fr;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);align-items:start}
+.row:last-child{border-bottom:0}
+.row .name{font-weight:600}
+.row .msg{color:var(--muted);font-size:13.5px}
+.fix{grid-column:2/4;font-size:13px;color:#7dd3fc;background:#082f49;border-radius:8px;padding:6px 10px;margin-top:2px}
+.badge{display:inline-block;border-radius:6px;padding:2px 8px;font-size:11.5px;font-weight:700;letter-spacing:.4px}
+@media print{body{background:#fff;color:#111}.card,.cat,.prio li,.btn,input{background:#fff!important;color:#111!important;border-color:#ccc!important}.fix{background:#f0f9ff!important;color:#075985!important}.tools{display:none}.ring-inner{background:#fff}.sub,footer,.cat small,.row .msg{color:#444!important}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div><h1>Windows Security Report</h1><div class="sub" id="sub"></div></div>
+    <div><span class="tag" id="demo-tag"></span> <span class="tag">Windows-Security-Checks v__VER__</span> <button class="btn" onclick="window.print()">Print / Save PDF</button></div>
+  </header>
+  <div class="grid">
+    <div class="card scorecard">
+      <div class="ring" id="ring"><div class="ring-inner"><b id="score">0</b><span>out of 100</span></div></div>
+      <div class="grade" id="grade"></div>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div>
+      <div class="card"><h2 style="margin-top:0">Category scores</h2><div class="cats" id="cats"></div></div>
+      <h2>Fix first</h2>
+      <ul class="prio" id="prio"></ul>
+    </div>
+  </div>
+  <div class="tools">
+    <button class="btn active" id="f-all">All</button>
+    <button class="btn" id="f-issues">Issues only</button>
+    <input type="search" id="q" placeholder="Search checks, messages, fixes...">
+  </div>
+  <div id="list"></div>
+  <footer id="foot"></footer>
+</div>
+<script>
+const DATA = __REPORT_DATA__;
+(function(){
+  const S = {Good:['GOOD','c-good'],Warning:['WARNING','c-warning'],Bad:['BAD','c-bad'],Error:['ERROR','c-error']};
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const gen = new Date(DATA.generatedAt);
+  document.getElementById('sub').textContent = DATA.computer + '  |  ' + gen.toLocaleString() + (DATA.demo ? '  |  DEMO DATA (not a real scan)' : '');
+  const dt = document.getElementById('demo-tag');
+  if (DATA.demo) { dt.textContent = 'DEMO'; dt.className = 'tag demo'; } else { dt.textContent = 'Windows 11'; }
+  document.getElementById('score').textContent = DATA.score;
+  document.getElementById('grade').textContent = 'Grade ' + DATA.grade + '  |  ' + DATA.rating;
+  const ring = document.getElementById('ring');
+  ring.style.setProperty('--score', DATA.score);
+  ring.style.setProperty('--sc', DATA.score >= 80 ? '#22c55e' : (DATA.score >= 60 ? '#f59e0b' : '#ef4444'));
+  document.getElementById('chips').innerHTML = ['Good','Warning','Bad','Error'].map(k => '<span class="chip ' + S[k][1] + '">' + DATA.counts[k] + ' ' + k + '</span>').join('');
+  document.getElementById('cats').innerHTML = DATA.categories.map(c => {
+    const col = c.score >= 80 ? '#22c55e' : (c.score >= 60 ? '#f59e0b' : '#ef4444');
+    return '<div class="cat"><b>' + esc(c.title) + '</b><div class="bar"><i style="width:' + c.score + '%;background:' + col + '"></i></div><small>' + c.score + '/100  |  ' + (c.total - c.issues) + ' of ' + c.total + ' passed</small></div>';
+  }).join('');
+  const rank = {Bad:0, Warning:1, Error:2};
+  const issues = DATA.checks.filter(c => c.status !== 'Good').sort((a,b) => rank[a.status] - rank[b.status]);
+  const prio = document.getElementById('prio');
+  if (!issues.length) prio.innerHTML = '<li>No issues found. Excellent posture!</li>';
+  else prio.innerHTML = issues.slice(0,5).map(c => '<li class="' + c.status.toLowerCase() + '"><span class="badge ' + S[c.status][1] + '">' + S[c.status][0] + '</span> <b>' + esc(c.name) + '</b> - ' + esc(c.message) + (c.remediation ? '<div class="fix">Fix: ' + esc(c.remediation) + '</div>' : '') + '</li>').join('');
+  const list = document.getElementById('list');
+  let filterMode = 'all', query = '';
+  function draw(){
+    const q = query.toLowerCase();
+    let html = '', shown = 0;
+    const cats = [];
+    DATA.checks.forEach(c => { if (cats.indexOf(c.category) < 0) cats.push(c.category); });
+    for (const cat of cats) {
+      const items = DATA.checks.filter(c => c.category === cat).filter(c => (filterMode === 'all' || c.status !== 'Good') && (!q || (c.name + ' ' + c.message + ' ' + (c.remediation || '')).toLowerCase().indexOf(q) >= 0));
+      if (!items.length) continue;
+      shown += items.length;
+      html += '<div class="group"><h3>' + esc(cat) + '</h3><div class="card" style="padding:0;overflow:hidden">' + items.map(c =>
+        '<div class="row"><div><span class="badge ' + S[c.status][1] + '">' + S[c.status][0] + '</span></div><div class="name">' + esc(c.name) + '</div><div class="msg">' + esc(c.message) + (c.remediation ? '<div class="fix">Fix: ' + esc(c.remediation) + '</div>' : '') + '</div></div>').join('') + '</div></div>';
+    }
+    list.innerHTML = html || '<div class="card">No checks match this filter.</div>';
+    document.getElementById('foot').textContent = shown + ' of ' + DATA.checks.length + ' checks shown  |  generated ' + gen.toLocaleString() + '  |  Windows-Security-Checks v' + DATA.version + (DATA.demo ? '  |  demo data' : '');
+  }
+  document.getElementById('f-all').onclick = function(){ filterMode = 'all'; document.getElementById('f-all').classList.add('active'); document.getElementById('f-issues').classList.remove('active'); draw(); };
+  document.getElementById('f-issues').onclick = function(){ filterMode = 'issues'; document.getElementById('f-issues').classList.add('active'); document.getElementById('f-all').classList.remove('active'); draw(); };
+  document.getElementById('q').oninput = function(e){ query = e.target.value; draw(); };
+  draw();
+})();
+</script>
+</body>
+</html>
+'@
+    try {
+        $jsonForHtml = (($reportObject | ConvertTo-Json -Depth 8 -Compress) -replace '</', '<\/')
+        $html = $htmlTemplate.Replace('__REPORT_DATA__', $jsonForHtml).Replace('__VER__', $scriptVersion)
+        Set-Content -Path $htmlPath -Value $html -Encoding UTF8 -ErrorAction Stop
+        $written += $htmlPath
+        Write-Host ("HTML report saved to '" + $htmlPath + "'") -ForegroundColor Green
+        if ($OpenReport) { Start-Process $htmlPath }
+    } catch {
+        Write-Host ("Failed to save HTML report: " + $_.Exception.Message) -ForegroundColor Red
+    }
+}
+
+if (-not $NoPause) { Read-Host "Press Enter to exit..." }

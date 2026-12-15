@@ -51,7 +51,36 @@ Each check reports one of four results: Good, Bad, Warning or Error. The script 
 
 The script needs an elevated session, and it uses the Defender and SMB cmdlets, so run it on Windows 11 with the Defender client and the SMB server feature present.
 
+## Security score and reports (v2.0)
+
+Every run ends with a **security score from 0 to 100** and a letter **grade (A-F)**, a score per category, and a prioritised **"Fix first"** list with a concrete remediation hint for each failing check.
+
+- **HTML dashboard** (default): a single self-contained file with a score ring, category score bars, the fix-first list, filter buttons (All / Issues only), instant search over checks, messages and fixes, and a **Print / Save PDF** button.
+- **Text report** (default): the classic plain-text report, now with the score header and a `Fix:` line for every non-good check.
+- **JSON** (`-Format Json`): machine-readable output with `score`, `grade`, `rating`, `counts`, `categories` and a `checks` array (`category`, `name`, `status`, `message`, `remediation`).
+
+Scores: Good = 1 point, Warning = 0.5, Bad = 0 (Error results are shown but not scored). Grade bands: A >= 90, B >= 80, C >= 70, D >= 60, F below.
+
+## Options
+
+| Parameter | What it does |
+|---|---|
+| `-OutputDir <path>` | Folder for the reports (default: current directory) |
+| `-Format Text,Html,Json` | Which reports to write (default: `Text,Html`) |
+| `-OpenReport` | Open the generated HTML report in your browser |
+| `-NoPause` | Do not wait for Enter at the end (for scheduled tasks) |
+| `-Demo` | Generate a sample report from built-in demo data - no system checks, no admin rights needed |
+
+Example:
+
+```powershell
+.\check.ps1 -OutputDir C:\Reports -Format Text,Html,Json -OpenReport
+.\check.ps1 -Demo -OpenReport     # preview the dashboard on any machine
+```
+
 ## Support
+
+
 
 If you would like to support this project, you can make a donation through PayPal:
 
