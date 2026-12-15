@@ -4,7 +4,7 @@ A PowerShell script that checks the security posture of a Windows system and wri
 
 Created by Joe Shenouda (www.shenouda.nl)
 
-![Windows-Security-Checks HTML dashboard](screenshot.png)
+![Windows-Security-Checks HTML dashboard with demo data](screenshot.png)
 
 ## What it checks
 
