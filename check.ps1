@@ -151,18 +151,25 @@ function Get-TpmStatus {
             return New-SecurityCheck -CheckName 'TPM' -Status 'Bad' -Message 'The TPM is present but not ready. The owner usually needs to clear the TPM and reboot.'
         }
 
-        $manufacturer = $tpm.ManufacturerVersion
-        $isVersionTwo = ($manufacturer -match '^(2\.|id:') -or ($tpm.ManufacturerId -eq 'id:00001000' -and $tpm.ManufacturerVersion -match '^[0-9]+\.[0-9]+')
+        $manufacturer = (([string]$tpm.ManufacturerVersion) -replace "\0", "").Trim()
+        $spec = [string]$tpm.SpecVersion
+
+        $isVersionTwo = $true
+        if ($spec -and $spec -notmatch '^2\.') {
+            $isVersionTwo = $false
+        } elseif (-not $spec -and (([string]$tpm.ManufacturerId) -eq 'id:00001000' -or $manufacturer -match '^1\.2')) {
+            $isVersionTwo = $false
+        }
 
         if (-not $tpm.TpmEnabled -or -not $tpm.TpmActivated) {
             return New-SecurityCheck -CheckName 'TPM' -Status 'Warning' -Message "The TPM is present and ready but not fully activated (enabled: $($tpm.TpmEnabled), activated: $($tpm.TpmActivated))."
         }
 
         if (-not $isVersionTwo) {
-            return New-SecurityCheck -CheckName 'TPM' -Status 'Bad' -Message "The TPM reports manufacturer version '$manufacturer', which is not TPM 2.0. Windows 11 requires TPM 2.0."
+            return New-SecurityCheck -CheckName 'TPM' -Status 'Bad' -Message "The TPM does not report spec version 2.0 (spec: '$spec', manufacturer version: '$manufacturer'). Windows 11 requires TPM 2.0."
         }
 
-        return New-SecurityCheck -CheckName 'TPM' -Status 'Good' -Message "TPM 2.0 is present, ready and activated (version $manufacturer)."
+        return New-SecurityCheck -CheckName 'TPM' -Status 'Good' -Message "TPM 2.0 is present, ready and activated (firmware $manufacturer)."
     } catch {
         return New-SecurityCheck -CheckName 'TPM' -Status 'Warning' -Message "Could not retrieve TPM status. Error: $($_.Exception.Message)"
     }
@@ -416,20 +423,29 @@ function Get-WindowsUpdateStatus {
 
 function Get-GuestAccountStatus {
     try {
-        $guestEnabled = (Get-LocalUser -Name 'Guest' -ErrorAction Stop).Enabled
+        $guest = Get-LocalUser -Name 'Guest' -ErrorAction SilentlyContinue
 
-        if ($guestEnabled) {
+        if (-not $guest) {
+            return New-SecurityCheck -CheckName 'Guest Account' -Status 'Good' -Message 'The built-in Guest account is not present on this machine.'
+        }
+
+        if ($guest.Enabled) {
             return New-SecurityCheck -CheckName 'Guest Account' -Status 'Bad' -Message 'The Guest account is enabled. Disable it unless it is required.'
         }
 
         return New-SecurityCheck -CheckName 'Guest Account' -Status 'Good' -Message 'The Guest account is disabled.'
     } catch {
-        return New-SecurityCheck -CheckName 'Guest Account' -Status 'Bad' -Message "Could not verify the Guest account. Error: $($_.Exception.Message)"
+        return New-SecurityCheck -CheckName 'Guest Account' -Status 'Error' -Message "Could not verify the Guest account. Error: $($_.Exception.Message)"
     }
 }
 
 function Get-NetworkSharingStatus {
     try {
+        $serverSvc = Get-Service -Name 'LanmanServer' -ErrorAction SilentlyContinue
+        if ($serverSvc -and $serverSvc.Status -ne 'Running') {
+            return New-SecurityCheck -CheckName 'Network Sharing' -Status 'Good' -Message 'The Server service (LanmanServer) is not running, so no SMB shares are exposed.'
+        }
+
         $smbShare = Get-SmbShare -ErrorAction Stop | Where-Object { -not $_.Special }
 
         if ($smbShare) {
@@ -437,7 +453,7 @@ function Get-NetworkSharingStatus {
             return New-SecurityCheck -CheckName 'Network Sharing' -Status 'Bad' -Message "Non-administrative shares are present: $shareNames. Remove them or restrict them with share permissions."
         }
 
-        return New-SecurityCheck -CheckName 'Network Sharing' -Status 'Good' -Message 'No administrative shares were found.'
+        return New-SecurityCheck -CheckName 'Network Sharing' -Status 'Good' -Message 'No non-administrative shares were found.'
     } catch {
         return New-SecurityCheck -CheckName 'Network Sharing' -Status 'Error' -Message "Could not retrieve Network Sharing status. Error: $($_.Exception.Message)"
     }
@@ -572,20 +588,48 @@ function Get-SMBv1Status {
 
 function Get-SMBSigningStatus {
     try {
-        $serverConfig = Get-SmbServerConfiguration -ErrorAction Stop
-        $clientConfig = Get-SmbClientConfiguration -ErrorAction Stop
+        $server = $null
+        $client = $null
+
+        try {
+            $server = Get-SmbServerConfiguration -ErrorAction Stop
+        } catch {
+            try {
+                $sp = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' -ErrorAction Stop
+                $server = [pscustomobject]@{ EnableSecuritySignature = [bool]$sp.RequireSecuritySignature; EnableSMBEncryption = [bool]$sp.EncryptData }
+            } catch { }
+        }
+
+        try {
+            $client = Get-SmbClientConfiguration -ErrorAction Stop
+        } catch {
+            try {
+                $cp = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters' -ErrorAction Stop
+                $client = [pscustomobject]@{ EnableSecuritySignature = [bool]$cp.RequireSecuritySignature }
+            } catch { }
+        }
+
+        if ($null -eq $server -and $null -eq $client) {
+            return New-SecurityCheck -CheckName 'SMB Signing and Encryption' -Status 'Error' -Message 'Could not read SMB signing settings from the SMB cmdlets or the registry.'
+        }
 
         $findings = @()
 
-        if (-not $serverConfig.EnableSecuritySignature) {
+        if ($null -eq $server) {
+            $findings += 'server signing settings could not be read'
+        } elseif (-not $server.EnableSecuritySignature) {
             $findings += 'the server does not require SMB signing'
         }
 
-        if (-not $serverConfig.EnableSMBEncryption) {
+        if ($null -eq $server) {
+            # already reported above
+        } elseif (-not $server.EnableSMBEncryption) {
             $findings += 'SMB encryption is not enabled on the server'
         }
 
-        if (-not $clientConfig.EnableSecuritySignature) {
+        if ($null -eq $client) {
+            $findings += 'client signing settings could not be read'
+        } elseif (-not $client.EnableSecuritySignature) {
             $findings += 'the client does not sign outgoing SMB traffic'
         }
 
@@ -596,24 +640,6 @@ function Get-SMBSigningStatus {
         return New-SecurityCheck -CheckName 'SMB Signing and Encryption' -Status 'Warning' -Message ('Findings: ' + ($findings -join '; ') + '.')
     } catch {
         return New-SecurityCheck -CheckName 'SMB Signing and Encryption' -Status 'Error' -Message "Could not retrieve SMB signing status. Error: $($_.Exception.Message)"
-    }
-}
-
-function Get-AuditPolicyStatus {
-    try {
-        $auditPolicy = auditpol.exe /get /category:"Logon/Logoff"
-
-        if ($auditPolicy -match 'Success and Failure') {
-            return New-SecurityCheck -CheckName 'Audit Policy (Logon/Logoff)' -Status 'Good' -Message 'Audit policy for Logon/Logoff is configured for "Success and Failure".'
-        }
-
-        if ($auditPolicy -match 'Success' -or $auditPolicy -match 'Failure') {
-            return New-SecurityCheck -CheckName 'Audit Policy (Logon/Logoff)' -Status 'Warning' -Message 'Audit policy for Logon/Logoff is not configured for both Success and Failure.'
-        }
-
-        return New-SecurityCheck -CheckName 'Audit Policy (Logon/Logoff)' -Status 'Bad' -Message 'Audit policy for Logon/Logoff is not configured.'
-    } catch {
-        return New-SecurityCheck -CheckName 'Audit Policy (Logon/Logoff)' -Status 'Error' -Message "Could not retrieve Audit Policy status. Error: $($_.Exception.Message)"
     }
 }
 
@@ -810,7 +836,7 @@ foreach ($group in $groups) {
         }
     }
     $gScore = if ($gPossible -gt 0) { [int][math]::Round(100.0 * $gEarned / $gPossible) } else { 0 }
-    $categorySummaries += [PSCustomObject]@{ Title = $group.Title; Score = $gScore; Total = $group.Checks.Count; Issues = $gIssues }
+    $categorySummaries += [ordered]@{ title = $group.Title; score = $gScore; total = $group.Checks.Count; issues = $gIssues }
 }
 
 $filled = [int][math]::Round($score / 5.0)
@@ -1046,7 +1072,7 @@ const DATA = __REPORT_DATA__;
       if (!items.length) continue;
       shown += items.length;
       html += '<div class="group"><h3>' + esc(cat) + '</h3><div class="card" style="padding:0;overflow:hidden">' + items.map(c =>
-        '<div class="row"><div><span class="badge ' + S[c.status][1] + '">' + S[c.status][0] + '</span></div><div class="name">' + esc(c.name) + '</div><div class="msg">' + esc(c.message) + (c.remediation ? '<div class="fix">Fix: ' + esc(c.remediation) + '</div>' : '') + '</div></div>').join('') + '</div></div>';
+        '<div class="row"><div><span class="badge ' + S[c.status][1] + '">' + S[c.status][0] + '</span></div><div class="name">' + esc(c.name) + '</div><div class="msg">' + esc(c.message) + ((c.status !== 'Good' && c.remediation) ? '<div class="fix">Fix: ' + esc(c.remediation) + '</div>' : '') + '</div></div>').join('') + '</div></div>';
     }
     list.innerHTML = html || '<div class="card">No checks match this filter.</div>';
     document.getElementById('foot').innerHTML = shown + ' of ' + DATA.checks.length + ' checks shown  |  generated ' + gen.toLocaleString() + '  |  Windows-Security-Checks v' + DATA.version + (DATA.demo ? '  |  demo data' : '') + '<br>Created by <a href="https://www.shenouda.nl" target="_blank" rel="noopener">Joe Shenouda</a> &middot; <a href="https://www.shenouda.nl" target="_blank" rel="noopener">shenouda.nl</a>';
