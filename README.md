@@ -51,6 +51,41 @@ Each check reports one of four results: Good, Bad, Warning or Error. The script 
 
 The script needs an elevated session, and it uses the Defender and SMB cmdlets, so run it on Windows 11 with the Defender client and the SMB server feature present.
 
+## Running it from an elevated PowerShell (and fixing the "not digitally signed" error)
+
+In PowerShell, a script in the current folder must be prefixed with `.\`. Typing `check.ps1` on its own gives *"not recognized as a name of a cmdlet"*:
+
+```powershell
+.\check.ps1
+```
+
+If Windows still refuses to run it with:
+
+> .\check.ps1: File C:\temp\check.ps1 cannot be loaded. The file C:\temp\check.ps1 is not digitally signed. You cannot run this script on the current system.
+
+that is the Windows execution policy protecting the machine from unsigned scripts, not a bug in the script. Allow it for this PowerShell session only (nothing is changed permanently, closing the window resets it):
+
+```powershell
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
+.\check.ps1
+```
+
+Or run it in one shot without touching the session:
+
+```powershell
+powershell.exe -ExecutionPolicy Bypass -File .\check.ps1
+# PowerShell 7:
+pwsh -ExecutionPolicy Bypass -File .\check.ps1
+```
+
+Notes from real use:
+
+- Run it from an **Administrator** terminal (the title bar should say "Administrator: ..."); otherwise the script stops with "Administrator privileges are required".
+- PowerShell 7 works. If you are on a preview build (for example PowerShell 7.6.0-preview) and a Defender or SMB cmdlet misbehaves, run it with Windows PowerShell 5.1 using the `powershell.exe -ExecutionPolicy Bypass -File` line above.
+- With `-File`, pass one format at a time (`-Format Html`). To write several at once, use `-Command` so PowerShell parses the list: `pwsh -Command "& .\check.ps1 -Format Text,Html,Json"`.
+- Want to preview the dashboard without admin rights or a real scan? Run `pwsh -ExecutionPolicy Bypass -File .\check.ps1 -Demo -OpenReport`.
+- Always download the latest `check.ps1` from this repository before running it.
+
 ## Security score and reports (v2.0)
 
 Every run ends with a **security score from 0 to 100** and a letter **grade (A-F)**, a score per category, and a prioritised **"Fix first"** list with a concrete remediation hint for each failing check.
