@@ -1,19 +1,23 @@
-# Windows-Security-Checks
+﻿# Windows-Security-Checks
 # Security posture checks for Windows 11.
 # Run from an elevated PowerShell session.
 #
 # Usage examples:
 #   .\check.ps1
-#   .\check.ps1 -OutputDir C:\Reports -Format Text,Html,Json -OpenReport
+#   .\check.ps1 -OutputDir C:\Reports -Format Text,Html,Json,Csv -OpenReport
 #   .\check.ps1 -Demo            # generate a sample report without touching the system (no admin needed)
+#   .\check.ps1 -Fix -WhatIf      # preview the safe remediation actions without changing anything
+#   .\check.ps1 -Fix              # apply the safe fixes: disable SMBv1, require SMB signing/encryption,
+#                                 # enable Controlled Folder Access and Defender network/PUA protection, require RDP NLA
 
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess = $true)]
 param(
     [switch]$Demo,
     [string]$OutputDir = ".",
-    [ValidateSet('Text', 'Html', 'Json')]
+    [ValidateSet('Text', 'Html', 'Json', 'Csv')]
     [string[]]$Format = @('Text', 'Html'),
     [switch]$OpenReport,
+    [switch]$Fix,
     [switch]$NoPause
 )
 
@@ -597,7 +601,7 @@ function Get-SMBSigningStatus {
             try {
                 $sp = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanServer\Parameters' -ErrorAction Stop
                 $server = [pscustomobject]@{ EnableSecuritySignature = [bool]$sp.RequireSecuritySignature; EnableSMBEncryption = [bool]$sp.EncryptData }
-            } catch { }
+            } catch { $server = $null }
         }
 
         try {
@@ -606,7 +610,7 @@ function Get-SMBSigningStatus {
             try {
                 $cp = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Services\LanmanWorkstation\Parameters' -ErrorAction Stop
                 $client = [pscustomobject]@{ EnableSecuritySignature = [bool]$cp.RequireSecuritySignature }
-            } catch { }
+            } catch { $client = $null }
         }
 
         if ($null -eq $server -and $null -eq $client) {
@@ -848,7 +852,6 @@ foreach ($cs in $categorySummaries) {
     $catColor = if ($cs.Score -ge 80) { 'Green' } elseif ($cs.Score -ge 60) { 'Yellow' } else { 'Red' }
     Write-Host ("  " + $cs.Title.PadRight(24) + " " + ([string]$cs.Score).PadLeft(3) + "/100   issues: " + $cs.Issues) -ForegroundColor $catColor
 }
-$badCount = $counts['Bad'] + $counts['Error']
 Write-Host ("  Result: " + $counts['Good'] + " good, " + $counts['Warning'] + " warning, " + $counts['Bad'] + " bad, " + $counts['Error'] + " error") -ForegroundColor Gray
 if ($findingObjects.Count -gt 0) {
     Write-Host ""
@@ -890,6 +893,111 @@ foreach ($group in $groups) {
         }
     }
 }
+# --- History: compare against the most recent earlier JSON report in the same folder ---
+
+$history = $null
+try {
+    $previousFile = Get-ChildItem -LiteralPath $OutputDir -Filter 'SecurityReport_*.json' -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    if ($previousFile) {
+        $prev = Get-Content -LiteralPath $previousFile.FullName -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
+        $prevMap = @{}
+        foreach ($pc in @($prev.checks)) { if ($pc -and $pc.name) { $prevMap[[string]$pc.name] = [string]$pc.status } }
+        $newIssues = @()
+        $resolved = @()
+        $stillOpen = @()
+        $addedChecks = 0
+        foreach ($cm in $checkModels) {
+            $now = [string]$cm.status
+            $checkName = [string]$cm.name
+            if ($prevMap.ContainsKey($checkName)) {
+                $before = $prevMap[$checkName]
+                if ($now -ne 'Good' -and $before -eq 'Good') { $newIssues += [ordered]@{ name = $checkName; status = $now; previous = $before } }
+                elseif ($now -eq 'Good' -and $before -ne 'Good') { $resolved += [ordered]@{ name = $checkName; previous = $before } }
+                elseif ($now -ne 'Good') { $stillOpen += [ordered]@{ name = $checkName; status = $now } }
+            } else {
+                $addedChecks++
+                if ($now -ne 'Good') { $newIssues += [ordered]@{ name = $checkName; status = $now; previous = 'not present' } }
+            }
+        }
+        $history = [ordered]@{
+            previousReport      = $previousFile.Name
+            previousGeneratedAt = [string]$prev.generatedAt
+            previousScore       = $prev.score
+            currentScore        = $score
+            scoreDelta          = ($score - [int]$prev.score)
+            newIssues           = @($newIssues)
+            resolved            = @($resolved)
+            stillOpen           = @($stillOpen)
+            addedChecks         = $addedChecks
+        }
+    }
+} catch {
+    $history = $null
+}
+Write-Host ""
+if ($history) {
+    Write-Host ("--- Changes since previous scan (" + $history.previousReport + ") ---") -ForegroundColor Cyan
+    $deltaText = if ($history.scoreDelta -ge 0) { "+" + $history.scoreDelta } else { [string]$history.scoreDelta }
+    Write-Host ("  Score: " + $history.previousScore + " -> " + $score + " (" + $deltaText + ")   new issues: " + @($history.newIssues).Count + "   resolved: " + @($history.resolved).Count + "   still open: " + @($history.stillOpen).Count) -ForegroundColor Gray
+    foreach ($ni in @($history.newIssues)) { Write-Host ("  [NEW]      " + $ni.name + " (" + $ni.status + ")") -ForegroundColor Red }
+    foreach ($rs in @($history.resolved)) { Write-Host ("  [RESOLVED] " + $rs.name) -ForegroundColor Green }
+} else {
+    Write-Host "No previous JSON report found in this folder - this scan is the baseline." -ForegroundColor DarkGray
+}
+
+# --- Optional safe remediation (-Fix) ---
+
+if ($Fix) {
+    Write-Host ""
+    if ($Demo) {
+        Write-Host "Demo mode: -Fix is ignored (no system changes)." -ForegroundColor Yellow
+    } else {
+        Write-Host "--- Applying safe fixes ---" -ForegroundColor Cyan
+        $statusByName = @{}
+        foreach ($r in $results) { $statusByName[[string]$r.CheckName] = [string]$r.Status }
+        $safeFixes = @()
+        if ($statusByName['SMBv1'] -and $statusByName['SMBv1'] -ne 'Good') {
+            $safeFixes += @{ Name = 'SMBv1'; Description = 'Disable the SMBv1 protocol feature'; Action = { Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart -ErrorAction Stop | Out-Null } }
+        }
+        if ($statusByName['SMB Signing and Encryption'] -and $statusByName['SMB Signing and Encryption'] -ne 'Good') {
+            $safeFixes += @{ Name = 'SMB Signing and Encryption'; Description = 'Require SMB signing on client and server and encrypt SMB data'; Action = { Set-SmbServerConfiguration -RequireSecuritySignature $true -EnableSecuritySignature $true -EncryptData $true -Force -ErrorAction Stop; Set-SmbClientConfiguration -RequireSecuritySignature $true -EnableSecuritySignature $true -Force -ErrorAction Stop } }
+        }
+        if ($statusByName['Controlled Folder Access'] -and $statusByName['Controlled Folder Access'] -ne 'Good') {
+            $safeFixes += @{ Name = 'Controlled Folder Access'; Description = 'Enable Controlled Folder Access'; Action = { Set-MpPreference -EnableControlledFolderAccess Enabled -ErrorAction Stop } }
+        }
+        if ($statusByName['Windows Defender (enhanced)'] -and $statusByName['Windows Defender (enhanced)'] -ne 'Good') {
+            $safeFixes += @{ Name = 'Windows Defender (enhanced)'; Description = 'Enable PUA protection, advanced cloud protection and network protection'; Action = { Set-MpPreference -PUAProtection Enabled -MAPSReporting Advanced -SubmitSamplesConsent SendSafeSamples -EnableNetworkProtection Enabled -ErrorAction Stop } }
+        }
+        if ($statusByName['Remote Desktop (RDP)'] -and $statusByName['Remote Desktop (RDP)'] -ne 'Good') {
+            $safeFixes += @{ Name = 'Remote Desktop (RDP)'; Description = 'Require Network Level Authentication and High encryption for RDP'; Action = { Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 1 -ErrorAction Stop; Set-ItemProperty -Path 'HKLM:\System\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name MinEncryptionLevel -Value 3 -ErrorAction Stop } }
+        }
+        $fixCount = 0
+        if ($safeFixes.Count -eq 0) {
+            Write-Host "  No safe automated fixes apply to the current findings." -ForegroundColor DarkGray
+        }
+        foreach ($fx in $safeFixes) {
+            if ($PSCmdlet.ShouldProcess($fx.Name, $fx.Description)) {
+                try {
+                    & $fx.Action
+                    $fixCount++
+                    Write-Host ("  [FIXED] " + $fx.Name + ": " + $fx.Description) -ForegroundColor Green
+                } catch {
+                    Write-Host ("  [FAILED] " + $fx.Name + ": " + $_.Exception.Message) -ForegroundColor Red
+                }
+            }
+        }
+        if ($WhatIfPreference) {
+            Write-Host "  WhatIf preview only - no changes were made." -ForegroundColor Yellow
+        } else {
+            Write-Host ("  Applied " + $fixCount + " fix(es). Re-run check.ps1 to see the updated score.") -ForegroundColor Green
+        }
+    }
+}
+
+# Reports are always written: -WhatIf only previews the -Fix remediation actions.
+$WhatIfPreference = $false
+
 $reportObject = [ordered]@{
     tool        = 'Windows-Security-Checks'
     author      = 'Joe Shenouda'
@@ -903,6 +1011,7 @@ $reportObject = [ordered]@{
     rating      = $band.Label
     counts      = $counts
     categories  = $categorySummaries
+    history     = $history
     checks      = $checkModels
 }
 $written = @()
@@ -918,6 +1027,13 @@ if ($Format -contains 'Text') {
     [void]$sb.AppendLine("Host:  " + $hostName)
     [void]$sb.AppendLine("Score: " + $score + "/100   Grade " + $band.Grade + " (" + $band.Label + ")")
     [void]$sb.AppendLine("Counts: " + $counts['Good'] + " good, " + $counts['Warning'] + " warning, " + $counts['Bad'] + " bad, " + $counts['Error'] + " error")
+    if ($history) {
+        [void]$sb.AppendLine("Changes since " + $history.previousReport + ": score " + $history.previousScore + " -> " + $score + ", new issues " + @($history.newIssues).Count + ", resolved " + @($history.resolved).Count)
+        foreach ($ni in @($history.newIssues)) { [void]$sb.AppendLine("  [NEW]      " + $ni.name + " (" + $ni.status + ")") }
+        foreach ($rs in @($history.resolved)) { [void]$sb.AppendLine("  [RESOLVED] " + $rs.name) }
+    } else {
+        [void]$sb.AppendLine("Changes: no previous report found - baseline scan.")
+    }
     [void]$sb.AppendLine("")
     foreach ($group in $groups) {
         [void]$sb.AppendLine("[" + $group.Title + "]")
@@ -953,6 +1069,28 @@ if ($Format -contains 'Json') {
         Write-Host ("JSON report saved to '" + $jsonPath + "'") -ForegroundColor Green
     } catch {
         Write-Host ("Failed to save JSON report: " + $_.Exception.Message) -ForegroundColor Red
+    }
+}
+
+# --- CSV report ---
+
+if ($Format -contains 'Csv') {
+    $csvPath = Join-Path $OutputDir ($baseName + ".csv")
+    try {
+        $csvRows = foreach ($cm in $checkModels) {
+            [PSCustomObject]@{
+                Category    = $cm.category
+                Check       = $cm.name
+                Status      = $cm.status
+                Message     = $cm.message
+                Remediation = $cm.remediation
+            }
+        }
+        $csvRows | Export-Csv -Path $csvPath -NoTypeInformation -Encoding UTF8 -ErrorAction Stop
+        $written += $csvPath
+        Write-Host ("CSV report saved to '" + $csvPath + "'") -ForegroundColor Green
+    } catch {
+        Write-Host ("Failed to save CSV report: " + $_.Exception.Message) -ForegroundColor Red
     }
 }
 
@@ -1008,6 +1146,7 @@ input[type=search]{flex:1;min-width:180px;background:#0e1628;border:1px solid va
 .fix{grid-column:2/4;font-size:13px;color:#7dd3fc;background:#082f49;border-radius:8px;padding:6px 10px;margin-top:2px}
 .badge{display:inline-block;border-radius:6px;padding:2px 8px;font-size:11.5px;font-weight:700;letter-spacing:.4px}
 .byline{font-size:12.5px;color:var(--muted);margin-top:4px}.byline a,footer a{color:var(--accent);text-decoration:none}footer a:hover{text-decoration:underline}@media print{body{background:#fff;color:#111}.byline{color:#444!important}.byline a,footer a{color:#075985!important}.card,.cat,.prio li,.btn,input{background:#fff!important;color:#111!important;border-color:#ccc!important}.fix{background:#f0f9ff!important;color:#075985!important}.tools{display:none}.ring-inner{background:#fff}.sub,footer,.cat small,.row .msg{color:#444!important}}
+.hist{list-style:none;margin:0;padding:0;display:grid;gap:6px}.hist li{font-size:13px;border-radius:8px;padding:6px 10px;background:#0e1628;border:1px solid var(--line)}.hist li.new{border-left:3px solid var(--bad)}.hist li.res{border-left:3px solid var(--good)}.hist{margin-bottom:4px}
 </style>
 </head>
 <body>
@@ -1028,6 +1167,7 @@ input[type=search]{flex:1;min-width:180px;background:#0e1628;border:1px solid va
       <ul class="prio" id="prio"></ul>
     </div>
   </div>
+  <div id="hist"></div>
   <div class="tools">
     <button class="btn active" id="f-all">All</button>
     <button class="btn" id="f-issues">Issues only</button>
@@ -1055,6 +1195,20 @@ const DATA = __REPORT_DATA__;
     const col = c.score >= 80 ? '#22c55e' : (c.score >= 60 ? '#f59e0b' : '#ef4444');
     return '<div class="cat"><b>' + esc(c.title) + '</b><div class="bar"><i style="width:' + c.score + '%;background:' + col + '"></i></div><small>' + c.score + '/100  |  ' + (c.total - c.issues) + ' of ' + c.total + ' passed</small></div>';
   }).join('');
+  const arr = v => Array.isArray(v) ? v : (v ? [v] : []);
+  const hist = document.getElementById('hist');
+  if (DATA.history) {
+    const h = DATA.history;
+    const d = h.scoreDelta >= 0 ? '+' + h.scoreDelta : String(h.scoreDelta);
+    let hh = '<div class="card"><h2 style="margin-top:0">Changes since previous scan</h2><div class="sub" style="margin-bottom:8px">Previous report: ' + esc(h.previousReport) + ' &middot; score ' + esc(h.previousScore) + ' &rarr; ' + esc(h.currentScore) + ' (' + esc(d) + ')</div><ul class="hist">';
+    if (!arr(h.newIssues).length && !arr(h.resolved).length) hh += '<li>No changes since the previous scan.</li>';
+    arr(h.newIssues).forEach(n => { hh += '<li class="new">NEW: ' + esc(n.name) + ' (' + esc(n.status) + ')</li>'; });
+    arr(h.resolved).forEach(r => { hh += '<li class="res">RESOLVED: ' + esc(r.name) + ' (was ' + esc(r.previous) + ')</li>'; });
+    hh += '</ul></div>';
+    hist.innerHTML = hh;
+  } else {
+    hist.innerHTML = '<div class="card" style="margin-bottom:6px"><em>No previous report found in this folder - this scan is the baseline.</em></div>';
+  }
   const rank = {Bad:0, Warning:1, Error:2};
   const issues = DATA.checks.filter(c => c.status !== 'Good').sort((a,b) => rank[a.status] - rank[b.status]);
   const prio = document.getElementById('prio');

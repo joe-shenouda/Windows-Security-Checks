@@ -84,8 +84,9 @@ Notes from real use:
 
 - Run it from an **Administrator** terminal (the title bar should say "Administrator: ..."); otherwise the script stops with "Administrator privileges are required".
 - PowerShell 7 works. If you are on a preview build (for example PowerShell 7.6.0-preview) and a Defender or SMB cmdlet misbehaves, run it with Windows PowerShell 5.1 using the `powershell.exe -ExecutionPolicy Bypass -File` line above.
-- With `-File`, pass one format at a time (`-Format Html`). To write several at once, use `-Command` so PowerShell parses the list: `pwsh -Command "& .\check.ps1 -Format Text,Html,Json"`.
+- With `-File`, pass one format at a time (`-Format Html`). To write several at once, use `-Command` so PowerShell parses the list: `pwsh -Command "& .\check.ps1 -Format Text,Html,Json,Csv"`.
 - Want to preview the dashboard without admin rights or a real scan? Run `pwsh -ExecutionPolicy Bypass -File .\check.ps1 -Demo -OpenReport`.
+- Want to see what `-Fix` would change without touching the system? Run `.\check.ps1 -Fix -WhatIf` first.
 - Always download the latest `check.ps1` from this repository before running it.
 
 ## Security score and reports (v2.0)
@@ -94,16 +95,51 @@ Every run ends with a **security score from 0 to 100** and a letter **grade (A-F
 
 - **HTML dashboard** (default): a single self-contained file with a score ring, category score bars, the fix-first list, filter buttons (All / Issues only), instant search over checks, messages and fixes, and a **Print / Save PDF** button.
 - **Text report** (default): the classic plain-text report, now with the score header and a `Fix:` line for every non-good check.
-- **JSON** (`-Format Json`): machine-readable output with `score`, `grade`, `rating`, `counts`, `categories` and a `checks` array (`category`, `name`, `status`, `message`, `remediation`).
+- **JSON** (`-Format Json`): machine-readable output with `score`, `grade`, `rating`, `counts`, `categories`, `history` and a `checks` array (`category`, `name`, `status`, `message`, `remediation`).
+- **CSV** (`-Format Csv`): one row per check with `Category, Check, Status, Message, Remediation` - ready for Excel or a ticketing import.
 
 Scores: Good = 1 point, Warning = 0.5, Bad = 0 (Error results are shown but not scored). Grade bands: A >= 90, B >= 80, C >= 70, D >= 60, F below.
+
+## Scan history and changes
+
+Every run looks for the newest earlier `SecurityReport_*.json` in the same `-OutputDir` and compares the two scans. The result is a `history` block in the JSON, a short changes section in the text report and a **Changes since previous scan** card in the HTML dashboard:
+
+- `newIssues` - checks that are not Good now and were Good (or not present) last time, with the previous status.
+- `resolved` - checks that were not Good last time and are Good now.
+- `stillOpen` - checks that remain not Good; `scoreDelta` is the score change.
+
+The first run in an empty folder says it is the baseline. Keep the JSON files in the same folder (the default name already includes a timestamp) to get a change report on every later run.
+
+## Safe remediation with -Fix
+
+`-Fix` applies only conservative, reversible-by-policy fixes for findings that are currently not Good, and prints what it changed. It never runs in `-Demo` mode.
+
+| Check | Action |
+|---|---|
+| SMBv1 | `Disable-WindowsOptionalFeature -Online -FeatureName SMB1Protocol -NoRestart` |
+| SMB Signing and Encryption | `Set-SmbServerConfiguration` / `Set-SmbClientConfiguration`: require signing, enable SMB encryption |
+| Controlled Folder Access | `Set-MpPreference -EnableControlledFolderAccess Enabled` |
+| Windows Defender (enhanced) | `Set-MpPreference`: PUA protection enabled, advanced cloud protection, network protection enabled |
+| Remote Desktop (RDP) | Registry `UserAuthentication = 1` (require NLA) and `MinEncryptionLevel = 3` (High) |
+
+Checks that need firmware, policy, a reboot or user choices (Secure Boot, Memory Integrity, Credential Guard, BitLocker, LAPS, Windows Hello, Windows Update, execution policy, ASR rules) are intentionally left to the remediation hint so the script never makes sweeping changes for you. Because the script is an advanced function (`SupportsShouldProcess`), `-Fix -WhatIf` previews every action, and the JSON/HTML/text reports are still written.
+
+## Tests and CI
+
+The `Validate` workflow (`.github/workflows/validate.yml`) runs on Windows on every push: PSScriptAnalyzer (warnings and errors, excluding the intentional `Write-Host` console output) and the Pester suite in `tests/Windows-Security-Checks.Tests.ps1`. The tests run `check.ps1 -Demo` and verify that all four report formats are written, that the JSON model has 21 checks and 4 categories, that the CSV has one row per check, that a second run records a history diff, and that `-Fix` stays disabled in demo mode.
+
+```powershell
+Invoke-Pester -Path .\tests
+```
 
 ## Options
 
 | Parameter | What it does |
 |---|---|
 | `-OutputDir <path>` | Folder for the reports (default: current directory) |
-| `-Format Text,Html,Json` | Which reports to write (default: `Text,Html`) |
+| `-Format Text,Html,Json,Csv` | Which reports to write (default: `Text,Html`) |
+| `-Fix` | Apply the safe fixes listed above to items that are currently not Good |
+| `-WhatIf` | With `-Fix`: preview each remediation action without changing anything (reports are still written) |
 | `-OpenReport` | Open the generated HTML report in your browser |
 | `-NoPause` | Do not wait for Enter at the end (for scheduled tasks) |
 | `-Demo` | Generate a sample report from built-in demo data - no system checks, no admin rights needed |
