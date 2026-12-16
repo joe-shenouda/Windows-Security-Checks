@@ -31,7 +31,7 @@ Describe 'check.ps1 (demo mode)' {
         $r.score | Should -BeGreaterOrEqual 0
         $r.score | Should -BeLessOrEqual 100
         $r.grade | Should -Match '^[A-F]$'
-        @($r.checks).Count | Should -Be 21
+        @($r.checks).Count | Should -Be 27
         @($r.categories).Count | Should -Be 4
         $r.history | Should -BeNullOrEmpty
     }
@@ -39,7 +39,7 @@ Describe 'check.ps1 (demo mode)' {
     It 'exports one CSV row per check' {
         $csv = Get-ChildItem -LiteralPath $script:OutDir -Filter 'SecurityReport_demo_*.csv' | Sort-Object LastWriteTime | Select-Object -Last 1
         $rows = Import-Csv -LiteralPath $csv.FullName
-        @($rows).Count | Should -Be 21
+        @($rows).Count | Should -Be 27
         @($rows)[0].PSObject.Properties.Name | Should -Contain 'Remediation'
     }
 
