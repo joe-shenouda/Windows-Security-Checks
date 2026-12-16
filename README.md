@@ -1,5 +1,7 @@
 # Windows-Security-Checks
 
+[![OpenSSF Scorecard](https://api.securityscorecards.dev/projects/github.com/joe-shenouda/Windows-Security-Checks/badge)](https://securityscorecards.dev/viewer/?uri=github.com/joe-shenouda/Windows-Security-Checks)
+
 **v3.0 additions:** local Administrators review, Defender exclusions, BitLocker recovery key protectors, AppLocker/WDAC status, TLS protocol settings and inbound firewall rule review, plus a status-distribution chart in the HTML report.
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
