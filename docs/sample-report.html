@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Windows Security Report - by Joe Shenouda (shenouda.nl)</title>
+<style>
+:root{--bg:#0b1120;--card:#111a2e;--line:#1e2a44;--text:#e5e7eb;--muted:#94a3b8;--good:#22c55e;--warn:#f59e0b;--bad:#ef4444;--err:#a855f7;--accent:#38bdf8}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--text);font:15px/1.5 -apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif}
+.wrap{max-width:1060px;margin:0 auto;padding:28px 20px 60px}
+header{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap;margin-bottom:22px}
+h1{margin:0;font-size:24px;letter-spacing:.2px}.sub{color:var(--muted);font-size:13px;margin-top:4px}
+.tag{font-size:12px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 10px}
+.demo{background:#3b2a00;color:#fbbf24;border-color:#78550a}
+.grid{display:grid;grid-template-columns:280px 1fr;gap:18px}
+@media(max-width:820px){.grid{grid-template-columns:1fr}}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px}
+.scorecard{text-align:center}
+.ring{width:180px;height:180px;border-radius:50%;margin:8px auto 12px;display:flex;align-items:center;justify-content:center;background:conic-gradient(var(--sc) calc(var(--score)*3.6deg), #1f2937 0)}
+.ring-inner{width:142px;height:142px;border-radius:50%;background:var(--card);display:flex;flex-direction:column;align-items:center;justify-content:center}
+.ring-inner b{font-size:44px;line-height:1}.ring-inner span{color:var(--muted);font-size:12px}
+.grade{font-size:15px;font-weight:600}
+.chips{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:10px}
+.chip{border-radius:999px;padding:4px 12px;font-size:13px;font-weight:600}
+.c-good{background:#052e16;color:var(--good)}.c-warning{background:#3b2a00;color:var(--warn)}.c-bad{background:#3f0d0d;color:var(--bad)}.c-error{background:#2e1065;color:#c084fc}
+.cats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
+.cat{background:#0e1628;border:1px solid var(--line);border-radius:12px;padding:10px 12px}
+.cat b{font-size:13px;display:block;margin-bottom:6px}
+.bar{height:7px;border-radius:6px;background:#1f2937;overflow:hidden}.bar i{display:block;height:100%;border-radius:6px}
+.cat small{color:var(--muted);font-size:12px}
+h2{font-size:16px;margin:24px 0 10px}
+.prio{list-style:none;margin:0;padding:0;display:grid;gap:8px}
+.prio li{border:1px solid var(--line);border-left:3px solid var(--warn);border-radius:10px;padding:10px 12px;background:#0e1628}
+.prio li.bad{border-left-color:var(--bad)}.prio li.error{border-left-color:var(--err)}
+.tools{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:18px 0 12px}
+.btn{border:1px solid var(--line);background:#0e1628;color:var(--text);border-radius:999px;padding:6px 14px;font-size:13px;cursor:pointer}
+.btn.active{background:var(--accent);color:#04121f;border-color:var(--accent);font-weight:600}
+input[type=search]{flex:1;min-width:180px;background:#0e1628;border:1px solid var(--line);color:var(--text);border-radius:999px;padding:7px 14px;font-size:14px;outline:none}
+.group{margin-bottom:16px}
+.group h3{font-size:14px;color:var(--muted);margin:0 0 8px;text-transform:uppercase;letter-spacing:.8px}
+.row{display:grid;grid-template-columns:86px 210px 1fr;gap:10px;padding:9px 12px;border-bottom:1px solid var(--line);align-items:start}
+.row:last-child{border-bottom:0}
+.row .name{font-weight:600}
+.row .msg{color:var(--muted);font-size:13.5px}
+.fix{grid-column:2/4;font-size:13px;color:#7dd3fc;background:#082f49;border-radius:8px;padding:6px 10px;margin-top:2px}
+.badge{display:inline-block;border-radius:6px;padding:2px 8px;font-size:11.5px;font-weight:700;letter-spacing:.4px}
+.byline{font-size:12.5px;color:var(--muted);margin-top:4px}.byline a,footer a{color:var(--accent);text-decoration:none}footer a:hover{text-decoration:underline}@media print{body{background:#fff;color:#111}.byline{color:#444!important}.byline a,footer a{color:#075985!important}.card,.cat,.prio li,.btn,input{background:#fff!important;color:#111!important;border-color:#ccc!important}.fix{background:#f0f9ff!important;color:#075985!important}.tools{display:none}.ring-inner{background:#fff}.sub,footer,.cat small,.row .msg{color:#444!important}}
+.hist{list-style:none;margin:0;padding:0;display:grid;gap:6px}.hist li{font-size:13px;border-radius:8px;padding:6px 10px;background:#0e1628;border:1px solid var(--line)}.hist li.new{border-left:3px solid var(--bad)}.hist li.res{border-left:3px solid var(--good)}.hist{margin-bottom:4px}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div><h1>Windows Security Report</h1><div class="sub" id="sub"></div><div class="byline">Windows-Security-Checks &middot; by <a href="https://www.shenouda.nl" target="_blank" rel="noopener">Joe Shenouda</a> &middot; <a href="https://www.shenouda.nl" target="_blank" rel="noopener">shenouda.nl</a></div></div>
+    <div><span class="tag" id="demo-tag"></span> <span class="tag">Windows-Security-Checks v2.0</span> <button class="btn" onclick="window.print()">Print / Save PDF</button></div>
+  </header>
+  <div class="grid">
+    <div class="card scorecard">
+      <div class="ring" id="ring"><div class="ring-inner"><b id="score">0</b><span>out of 100</span></div></div>
+      <div class="grade" id="grade"></div>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div>
+      <div class="card"><h2 style="margin-top:0">Category scores</h2><div class="cats" id="cats"></div></div>
+      <h2>Fix first</h2>
+      <ul class="prio" id="prio"></ul>
+    </div>
+  </div>
+  <div id="hist"></div>
+  <div class="tools">
+    <button class="btn active" id="f-all">All</button>
+    <button class="btn" id="f-issues">Issues only</button>
+    <input type="search" id="q" placeholder="Search checks, messages, fixes...">
+  </div>
+  <div id="list"></div>
+  <footer id="foot"></footer>
+</div>
+<script>
+const DATA = {"tool":"Windows-Security-Checks","author":"Joe Shenouda","website":"https://www.shenouda.nl","version":"2.0","generatedAt":"2026-12-16T09:06:36.1573257+01:00","computer":"DESKTOP-1AALMUP","demo":true,"score":71,"grade":"C","rating":"Fair","counts":{"Good":12,"Warning":6,"Bad":3,"Error":0},"categories":[{"title":"Core platform security","score":75,"total":6,"issues":2},{"title":"Protection","score":67,"total":6,"issues":3},{"title":"Access control","score":70,"total":5,"issues":2},{"title":"Policy and hardening","score":75,"total":4,"issues":2}],"history":null,"checks":[{"category":"Core platform security","name":"Secure Boot","status":"Good","message":"Secure Boot is enabled and the firmware is trusted.","remediation":"Enable Secure Boot in UEFI/BIOS settings (turn off CSM/Legacy boot first)."},{"category":"Core platform security","name":"Memory Integrity (VBS)","status":"Bad","message":"Memory integrity (HVCI) is turned off.","remediation":"Turn on Memory integrity under Windows Security > Device security > Core isolation."},{"category":"Core platform security","name":"Credential Guard","status":"Warning","message":"Credential Guard is not running; LSA protection is the only mitigation.","remediation":"Enable Credential Guard via Group Policy: Computer Configuration > Administrative Templates > System > Device Guard > Turn on Virtualization Based Security."},{"category":"Core platform security","name":"TPM","status":"Good","message":"TPM 2.0 is present, ready and enabled.","remediation":"Enable TPM 2.0 in UEFI firmware; clear and re-own it in tpm.msc if it is not ready."},{"category":"Core platform security","name":"BitLocker","status":"Good","message":"BitLocker is on for the system drive (XTS-AES 256, fully encrypted).","remediation":"Enable BitLocker for the system drive (Settings > Privacy and security > Device encryption) or run manage-bde -on C:."},{"category":"Core platform security","name":"User Account Control (UAC)","status":"Good","message":"UAC is enabled with the secure desktop prompt.","remediation":"Set UAC to the second-highest level and keep the secure desktop prompt enabled (User Accounts > Change User Account Control settings)."},{"category":"Protection","name":"Windows Defender","status":"Good","message":"Microsoft Defender Antivirus is enabled and running.","remediation":"Enable Microsoft Defender Antivirus real-time protection and keep signatures current."},{"category":"Protection","name":"Windows Defender (enhanced)","status":"Warning","message":"Tamper protection is on, but network protection is off.","remediation":"Turn on tamper protection, PUA blocking, network protection and cloud protection in Windows Security > Virus and threat protection."},{"category":"Protection","name":"Attack Surface Reduction (ASR)","status":"Warning","message":"3 critical ASR rules are not in Block mode.","remediation":"Enable the recommended ASR rules in Microsoft Defender (Block mode)."},{"category":"Protection","name":"Controlled Folder Access","status":"Good","message":"Controlled folder access is enabled.","remediation":"Enable Controlled folder access under Windows Security > Virus and threat protection > Ransomware protection."},{"category":"Protection","name":"Firewall","status":"Good","message":"Windows Firewall is enabled for all profiles.","remediation":"Turn on Windows Defender Firewall for the Domain, Private and Public profiles and limit inbound allow rules."},{"category":"Protection","name":"Windows Update","status":"Bad","message":"4 updates are pending and automatic updates are disabled.","remediation":"Set Windows Update to automatic and install pending updates (Settings > Windows Update)."},{"category":"Access control","name":"Guest Account","status":"Good","message":"The built-in Guest account is disabled.","remediation":"Disable the built-in Guest account: net user Guest /active:no"},{"category":"Access control","name":"Network Sharing","status":"Warning","message":"1 non-administrative SMB share was found.","remediation":"Remove non-administrative SMB shares: review Get-SmbShare, then Remove-SmbShare for anything not needed."},{"category":"Access control","name":"Remote Desktop (RDP)","status":"Good","message":"RDP is disabled or requires NLA with the TLS layer.","remediation":"Disable RDP if you do not need it, or require Network Level Authentication and the TLS security layer."},{"category":"Access control","name":"LAPS","status":"Bad","message":"Windows LAPS is not configured.","remediation":"Deploy Windows LAPS (Entra or on-prem AD) with password encryption and remove the legacy AdmPwd client."},{"category":"Access control","name":"Windows Hello for Business","status":"Good","message":"Windows Hello for Business is enrolled.","remediation":"Enable Windows Hello for Business under Settings > Accounts > Sign-in options."},{"category":"Policy and hardening","name":"PowerShell Execution Policy","status":"Warning","message":"The effective execution policy for the machine is Unrestricted.","remediation":"Set a sensible execution policy: Set-ExecutionPolicy RemoteSigned (CurrentUser or LocalMachine)."},{"category":"Policy and hardening","name":"SMBv1","status":"Good","message":"SMBv1 is disabled.","remediation":"Disable SMBv1: Disable-WindowsOptionalFeature -Online -FeatureName smb1protocol"},{"category":"Policy and hardening","name":"SMB Signing and Encryption","status":"Warning","message":"SMB signing is required for the server but not the client.","remediation":"Require SMB signing and encryption on client and server (Set-SmbClientConfiguration / Set-SmbServerConfiguration with -RequireSecuritySignature and -EncryptData)."},{"category":"Policy and hardening","name":"Audit Policy (Logon/Logoff)","status":"Good","message":"Logon/Logoff audit policy records Success and Failure events.","remediation":"Enable Logon/Logoff audit policy: auditpol /set /subcategory:Logon /success:enable /failure:enable"}]};
+(function(){
+  const S = {Good:['GOOD','c-good'],Warning:['WARNING','c-warning'],Bad:['BAD','c-bad'],Error:['ERROR','c-error']};
+  const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const gen = new Date(DATA.generatedAt);
+  document.getElementById('sub').textContent = DATA.computer + '  |  ' + gen.toLocaleString() + (DATA.demo ? '  |  DEMO DATA (not a real scan)' : '');
+  const dt = document.getElementById('demo-tag');
+  if (DATA.demo) { dt.textContent = 'DEMO'; dt.className = 'tag demo'; } else { dt.textContent = 'Windows 11'; }
+  document.getElementById('score').textContent = DATA.score;
+  document.getElementById('grade').textContent = 'Grade ' + DATA.grade + '  |  ' + DATA.rating;
+  const ring = document.getElementById('ring');
+  ring.style.setProperty('--score', DATA.score);
+  ring.style.setProperty('--sc', DATA.score >= 80 ? '#22c55e' : (DATA.score >= 60 ? '#f59e0b' : '#ef4444'));
+  document.getElementById('chips').innerHTML = ['Good','Warning','Bad','Error'].map(k => '<span class="chip ' + S[k][1] + '">' + DATA.counts[k] + ' ' + k + '</span>').join('');
+  document.getElementById('cats').innerHTML = DATA.categories.map(c => {
+    const col = c.score >= 80 ? '#22c55e' : (c.score >= 60 ? '#f59e0b' : '#ef4444');
+    return '<div class="cat"><b>' + esc(c.title) + '</b><div class="bar"><i style="width:' + c.score + '%;background:' + col + '"></i></div><small>' + c.score + '/100  |  ' + (c.total - c.issues) + ' of ' + c.total + ' passed</small></div>';
+  }).join('');
+  const arr = v => Array.isArray(v) ? v : (v ? [v] : []);
+  const hist = document.getElementById('hist');
+  if (DATA.history) {
+    const h = DATA.history;
+    const d = h.scoreDelta >= 0 ? '+' + h.scoreDelta : String(h.scoreDelta);
+    let hh = '<div class="card"><h2 style="margin-top:0">Changes since previous scan</h2><div class="sub" style="margin-bottom:8px">Previous report: ' + esc(h.previousReport) + ' &middot; score ' + esc(h.previousScore) + ' &rarr; ' + esc(h.currentScore) + ' (' + esc(d) + ')</div><ul class="hist">';
+    if (!arr(h.newIssues).length && !arr(h.resolved).length) hh += '<li>No changes since the previous scan.</li>';
+    arr(h.newIssues).forEach(n => { hh += '<li class="new">NEW: ' + esc(n.name) + ' (' + esc(n.status) + ')</li>'; });
+    arr(h.resolved).forEach(r => { hh += '<li class="res">RESOLVED: ' + esc(r.name) + ' (was ' + esc(r.previous) + ')</li>'; });
+    hh += '</ul></div>';
+    hist.innerHTML = hh;
+  } else {
+    hist.innerHTML = '<div class="card" style="margin-bottom:6px"><em>No previous report found in this folder - this scan is the baseline.</em></div>';
+  }
+  const rank = {Bad:0, Warning:1, Error:2};
+  const issues = DATA.checks.filter(c => c.status !== 'Good').sort((a,b) => rank[a.status] - rank[b.status]);
+  const prio = document.getElementById('prio');
+  if (!issues.length) prio.innerHTML = '<li>No issues found. Excellent posture!</li>';
+  else prio.innerHTML = issues.slice(0,5).map(c => '<li class="' + c.status.toLowerCase() + '"><span class="badge ' + S[c.status][1] + '">' + S[c.status][0] + '</span> <b>' + esc(c.name) + '</b> - ' + esc(c.message) + (c.remediation ? '<div class="fix">Fix: ' + esc(c.remediation) + '</div>' : '') + '</li>').join('');
+  const list = document.getElementById('list');
+  let filterMode = 'all', query = '';
+  function draw(){
+    const q = query.toLowerCase();
+    let html = '', shown = 0;
+    const cats = [];
+    DATA.checks.forEach(c => { if (cats.indexOf(c.category) < 0) cats.push(c.category); });
+    for (const cat of cats) {
+      const items = DATA.checks.filter(c => c.category === cat).filter(c => (filterMode === 'all' || c.status !== 'Good') && (!q || (c.name + ' ' + c.message + ' ' + (c.remediation || '')).toLowerCase().indexOf(q) >= 0));
+      if (!items.length) continue;
+      shown += items.length;
+      html += '<div class="group"><h3>' + esc(cat) + '</h3><div class="card" style="padding:0;overflow:hidden">' + items.map(c =>
+        '<div class="row"><div><span class="badge ' + S[c.status][1] + '">' + S[c.status][0] + '</span></div><div class="name">' + esc(c.name) + '</div><div class="msg">' + esc(c.message) + ((c.status !== 'Good' && c.remediation) ? '<div class="fix">Fix: ' + esc(c.remediation) + '</div>' : '') + '</div></div>').join('') + '</div></div>';
+    }
+    list.innerHTML = html || '<div class="card">No checks match this filter.</div>';
+    document.getElementById('foot').innerHTML = shown + ' of ' + DATA.checks.length + ' checks shown  |  generated ' + gen.toLocaleString() + '  |  Windows-Security-Checks v' + DATA.version + (DATA.demo ? '  |  demo data' : '') + '<br>Created by <a href="https://www.shenouda.nl" target="_blank" rel="noopener">Joe Shenouda</a> &middot; <a href="https://www.shenouda.nl" target="_blank" rel="noopener">shenouda.nl</a>';
+  }
+  document.getElementById('f-all').onclick = function(){ filterMode = 'all'; document.getElementById('f-all').classList.add('active'); document.getElementById('f-issues').classList.remove('active'); draw(); };
+  document.getElementById('f-issues').onclick = function(){ filterMode = 'issues'; document.getElementById('f-issues').classList.add('active'); document.getElementById('f-all').classList.remove('active'); draw(); };
+  document.getElementById('q').oninput = function(e){ query = e.target.value; draw(); };
+  draw();
+})();
+</script>
+</body>
+</html>

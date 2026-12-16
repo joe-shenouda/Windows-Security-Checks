@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Windows-Security-Checks - Windows 11 security posture audit</title>
+  <meta name="description" content="Windows-Security-Checks is a PowerShell audit for Windows 11 security posture: Secure Boot, VBS, Credential Guard, TPM, Defender, ASR, firewall, BitLocker, RDP, SMB and LAPS. Demo report and quick start." />
+  <meta name="theme-color" content="#0b1220" />
+  <link rel="canonical" href="https://joe-shenouda.github.io/Windows-Security-Checks/" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="Windows-Security-Checks - Windows 11 security posture audit" />
+  <meta property="og:description" content="PowerShell audit for Windows 11 security posture with -Fix / -WhatIf, history diff, CSV export and Pester tests." />
+  <meta property="og:url" content="https://joe-shenouda.github.io/Windows-Security-Checks/" />
+  <meta property="og:image" content="https://raw.githubusercontent.com/joe-shenouda/Windows-Security-Checks/main/screenshot.png" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230b1220'/%3E%3Ctext x='32' y='43' font-size='30' text-anchor='middle'%3E%F0%9F%9B%A1%EF%B8%8F%3C/text%3E%3C/svg%3E" />
+  <style>
+    :root { --bg:#070d1b; --card:#0e1932; --border:rgba(148,178,255,.16); --text:#eef3ff; --muted:#a6b4d8; --accent:#38bdf8; --focus:#fbbf24; }
+    * { box-sizing:border-box; margin:0; padding:0; }
+    body { font-family:"Segoe UI", system-ui, -apple-system, sans-serif; line-height:1.6; color:var(--text); background: radial-gradient(900px 450px at 85% -10%, rgba(56,189,248,.18), transparent 60%), var(--bg); min-height:100vh; }
+    a { color:var(--accent); text-decoration:none; } a:hover { text-decoration:underline; }
+    a:focus-visible, .btn:focus-visible { outline:3px solid var(--focus); outline-offset:3px; border-radius:8px; }
+    .wrap { max-width:1040px; margin:0 auto; padding:0 22px; }
+    header { padding:64px 0 30px; }
+    .eyebrow { color:var(--accent); font-size:.78rem; letter-spacing:.14em; text-transform:uppercase; font-weight:700; margin-bottom:12px; }
+    h1 { font-size:clamp(2rem,5vw,3rem); line-height:1.1; letter-spacing:-.03em; margin-bottom:12px; }
+    .lede { color:var(--muted); max-width:720px; font-size:1.04rem; margin-bottom:20px; }
+    .actions { display:flex; flex-wrap:wrap; gap:10px; }
+    .btn { display:inline-flex; align-items:center; gap:8px; padding:10px 18px; border-radius:999px; border:1px solid var(--border); background:rgba(255,255,255,.04); color:var(--text); font-weight:600; font-size:.92rem; }
+    .btn:hover { text-decoration:none; background:rgba(56,189,248,.14); border-color:rgba(56,189,248,.5); }
+    .btn.primary { background:var(--accent); color:#04142b; border-color:transparent; }
+    .badges { margin-top:18px; display:flex; gap:8px; flex-wrap:wrap; }
+    .badges img { height:20px; }
+    main { padding-bottom:40px; }
+    section { padding:26px 0; }
+    h2 { font-size:clamp(1.35rem,3vw,1.75rem); letter-spacing:-.02em; margin-bottom:14px; }
+    .shot { border-radius:18px; overflow:hidden; border:1px solid var(--border); background:var(--card); }
+    .shot img { display:block; width:100%; height:auto; }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(260px,1fr)); gap:16px; }
+    .card { padding:18px 20px; border-radius:16px; border:1px solid var(--border); background:var(--card); }
+    .card h3 { font-size:1rem; margin-bottom:8px; }
+    .card p, .card li { color:#c7d3f0; font-size:.9rem; }
+    .card ul { padding-left:18px; display:grid; gap:5px; }
+    pre { background:#091126; border:1px solid var(--border); border-radius:14px; padding:16px 18px; overflow-x:auto; font-size:.86rem; line-height:1.55; color:#dbe7ff; }
+    code { font-family:ui-monospace, Consolas, Menlo, monospace; }
+    .note { color:var(--muted); font-size:.84rem; margin-top:10px; }
+    footer { border-top:1px solid var(--border); padding:24px 0 34px; color:var(--muted); font-size:.86rem; }
+    @media (max-width:640px) { header { padding-top:40px; } }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="wrap">
+      <p class="eyebrow">PowerShell audit &middot; Windows 11</p>
+      <h1>Windows-Security-Checks</h1>
+      <p class="lede">
+        A single PowerShell script that audits the security posture of a Windows 11 machine - Secure Boot, VBS,
+        Credential Guard, TPM, Defender hardening, ASR rules, firewall, BitLocker, RDP, SMB, LAPS and more -
+        and writes a timestamped report. Includes <code>-Fix</code> / <code>-WhatIf</code> guidance, history diffs and Pester tests.
+      </p>
+      <div class="actions">
+        <a class="btn primary" href="sample-report.html">View sample HTML report</a>
+        <a class="btn" href="https://github.com/joe-shenouda/Windows-Security-Checks">Source &amp; docs on GitHub</a>
+        <a class="btn" href="https://raw.githubusercontent.com/joe-shenouda/Windows-Security-Checks/main/check.ps1" download>Download check.ps1</a>
+      </div>
+      <div class="badges">
+        <a href="https://github.com/joe-shenouda/Windows-Security-Checks/actions/workflows/validate.yml"><img src="https://github.com/joe-shenouda/Windows-Security-Checks/actions/workflows/validate.yml/badge.svg?branch=main" alt="CI status" /></a>
+        <img src="https://img.shields.io/badge/PowerShell-5.1%2B-blue.svg" alt="PowerShell 5.1+" />
+        <img src="https://img.shields.io/badge/Windows-11-0078D4.svg" alt="Windows 11" />
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap">
+    <section aria-labelledby="preview-title">
+      <h2 id="preview-title">Preview</h2>
+      <div class="shot"><img src="screenshot.png" alt="Windows-Security-Checks HTML dashboard showing a security score, category scores and fixes" /></div>
+      <p class="note">Sample report above and in the <a href="sample-report.html">interactive HTML demo</a> use <code>-Demo</code> data; no system checks are performed.</p>
+    </section>
+
+    <section aria-labelledby="quickstart-title">
+      <h2 id="quickstart-title">Quick start</h2>
+      <pre><code># Run an audit and write Text + HTML reports to a folder
+.check.ps1 -OpenReport
+
+# Generate the demo report without touching the system (no admin required)
+.check.ps1 -Demo -Format Html
+
+# Preview remediation actions without changing anything
+.check.ps1 -Fix -WhatIf
+
+# Export JSON/CSV as well
+.check.ps1 -Format Html,Json,Csv</code></pre>
+    </section>
+
+    <section aria-labelledby="features-title">
+      <h2 id="features-title">What it checks</h2>
+      <div class="grid">
+        <div class="card">
+          <h3>Core platform security</h3>
+          <ul>
+            <li>Secure Boot, VBS and Memory Integrity</li>
+            <li>Credential Guard and TPM 2.0</li>
+            <li>Windows Update and Defender status</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Protection</h3>
+          <ul>
+            <li>Defender hardening: PUA, cloud and network protection</li>
+            <li>Attack Surface Reduction (ASR) rules</li>
+            <li>Controlled Folder Access</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Access control &amp; policy</h3>
+          <ul>
+            <li>Firewall profiles and Guest account</li>
+            <li>RDP/NLA, SMB signing, SMBv1 and LAPS</li>
+            <li>PowerShell execution policy and audit policy</li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Reporting &amp; remediation</h3>
+          <ul>
+            <li>Weighted 0-100 score with grade and categories</li>
+            <li>History diff against the previous JSON report</li>
+            <li>Text, HTML, JSON and CSV output</li>
+            <li>-Fix guidance with -WhatIf preview and Pester tests</li>
+          </ul>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer>
+    <div class="wrap">
+      Created by <a href="https://www.shenouda.nl" target="_blank" rel="noopener noreferrer">Joe Shenouda</a> -
+      <a href="https://github.com/joe-shenouda/Windows-Security-Checks">source code</a> -
+      <a href="https://github.com/joe-shenouda/Windows-Security-Checks/blob/main/README.md">full documentation</a>
+    </div>
+  </footer>
+</body>
+</html>
