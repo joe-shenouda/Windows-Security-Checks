@@ -53,51 +53,40 @@ Created by Joe Shenouda (www.shenouda.nl)
 
 Each check reports one of four results: Good, Bad, Warning or Error. The script also writes a full report to a timestamped text file.
 
-## Usage
+## Usage (verified release)
 
-1. Save the script as a PowerShell file (e.g. check.ps1).
-2. Open PowerShell as an administrator.
-3. Navigate to the directory where the script is saved.
-4. Run the script using the command `PowerShell.exe -ExecutionPolicy Bypass -File "C:\path\to\check.ps1"`.
-5. Follow the prompts.
+1. Download `check.ps1` and `SHA256SUMS.txt` from the [latest tagged release](https://github.com/joe-shenouda/Windows-Security-Checks/releases/latest). Release assets are built by the Signed release workflow; do not run copies from unknown mirrors.
+2. Verify the hash and Authenticode signature before running elevated (see below).
+3. Open PowerShell as an administrator, go to the download folder and run `.\check.ps1`.
+4. Follow the prompts.
 
 The script needs an elevated session, and it uses the Defender and SMB cmdlets, so run it on Windows 11 with the Defender client and the SMB server feature present.
 
-## Running it from an elevated PowerShell (and fixing the "not digitally signed" error)
-
-In PowerShell, a script in the current folder must be prefixed with `.\`. Typing `check.ps1` on its own gives *"not recognized as a name of a cmdlet"*:
+## Verify before you run (elevated)
 
 ```powershell
-.\check.ps1
+# 1) SHA-256 must match SHA256SUMS.txt (and the hash in the release notes)
+(Get-FileHash .\check.ps1 -Algorithm SHA256).Hash.ToLower()
+
+# 2) Authenticode signature must report Status : Valid
+Get-AuthenticodeSignature .\check.ps1 | Format-List Status, StatusMessage, SignerCertificate
+
+# 3) Fetch the published hash file for the latest tagged release
+curl.exe -L -s https://github.com/joe-shenouda/Windows-Security-Checks/releases/latest/download/SHA256SUMS.txt
 ```
 
-If Windows still refuses to run it with:
+If the signature is not Valid or the hash does not match, stop and do not run the script with elevated rights.
 
-> .\check.ps1: File C:\temp\check.ps1 cannot be loaded. The file C:\temp\check.ps1 is not digitally signed. You cannot run this script on the current system.
-
-that is the Windows execution policy protecting the machine from unsigned scripts, not a bug in the script. Allow it for this PowerShell session only (nothing is changed permanently, closing the window resets it):
-
-```powershell
-Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass
-.\check.ps1
-```
-
-Or run it in one shot without touching the session:
-
-```powershell
-powershell.exe -ExecutionPolicy Bypass -File .\check.ps1
-# PowerShell 7:
-pwsh -ExecutionPolicy Bypass -File .\check.ps1
-```
+`-ExecutionPolicy Bypass` is not needed for a signed release. Reserve it for local development from source and never bypass execution policy for a script downloaded from the internet.
 
 Notes from real use:
 
 - Run it from an **Administrator** terminal (the title bar should say "Administrator: ..."); otherwise the script stops with "Administrator privileges are required".
-- PowerShell 7 works. If you are on a preview build (for example PowerShell 7.6.0-preview) and a Defender or SMB cmdlet misbehaves, run it with Windows PowerShell 5.1 using the `powershell.exe -ExecutionPolicy Bypass -File` line above.
-- With `-File`, pass one format at a time (`-Format Html`). To write several at once, use `-Command` so PowerShell parses the list: `pwsh -Command "& .\check.ps1 -Format Text,Html,Json,Csv"`.
-- Want to preview the dashboard without admin rights or a real scan? Run `pwsh -ExecutionPolicy Bypass -File .\check.ps1 -Demo -OpenReport`.
+- PowerShell 7 works: `pwsh -File .\check.ps1`. If you are on a preview build (for example PowerShell 7.6.0-preview) and a Defender or SMB cmdlet misbehaves, use Windows PowerShell 5.1: `powershell.exe -File .\check.ps1`.
+- With `-File`, pass one format at a time (`-Format Html`). To write several at once, use `-Command`: `pwsh -Command "& .\check.ps1 -Format Text,Html,Json,Csv"`.
+- Want to preview the dashboard without admin rights or a real scan? Run `pwsh -File .\check.ps1 -Demo -OpenReport`.
 - Want to see what `-Fix` would change without touching the system? Run `.\check.ps1 -Fix -WhatIf` first.
-- Always download the latest `check.ps1` from this repository before running it.
+- Always download `check.ps1` from the tagged releases page, never from an untagged branch snapshot or third-party mirror.
 
 ## Security score and reports (v2.0)
 
