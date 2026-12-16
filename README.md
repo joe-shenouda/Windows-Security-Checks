@@ -14,6 +14,8 @@ Created by Joe Shenouda (www.shenouda.nl)
 
 ![Windows-Security-Checks HTML dashboard with demo data](screenshot.png)
 
+![Terminal demo: .\check.ps1 -Demo](terminal-demo.gif)
+
 ## What it checks
 
 **Core platform security**
