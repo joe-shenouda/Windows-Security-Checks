@@ -1,0 +1,77 @@
+name: Signed release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Ensure Pester
+        shell: pwsh
+        run: |
+          if (-not (Get-Module -ListAvailable Pester | Where-Object { $_.Version -ge [version]'5.0.0' })) {
+            Install-Module Pester -MinimumVersion 5.0 -Force -Scope CurrentUser -SkipPublisherCheck -Repository PSGallery
+          }
+      - name: Pester tests
+        shell: pwsh
+        run: |
+          Import-Module Pester -MinimumVersion 5.0
+          $cfg = New-PesterConfiguration
+          $cfg.Run.Path = '.\tests'
+          $cfg.Run.Exit = $true
+          $cfg.Output.Verbosity = 'Detailed'
+          Invoke-Pester -Configuration $cfg
+      - name: Sign script and build SHA256SUMS
+        shell: pwsh
+        env:
+          CERT_PFX_BASE64: ${{ secrets.CERT_PFX_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.CERT_PASSWORD }}
+        run: |
+          if (-not $env:CERT_PFX_BASE64 -or -not $env:CERT_PASSWORD) {
+            throw 'Code signing certificate secrets are not configured (CERT_PFX_BASE64, CERT_PASSWORD). Configure a trusted code-signing certificate before pushing a release tag.'
+          }
+          $dist = Join-Path $env:RUNNER_TEMP 'dist'
+          New-Item -ItemType Directory -Force -Path $dist | Out-Null
+          $target = Join-Path $dist 'check.ps1'
+          Copy-Item './check.ps1' $target
+          $pfx = Join-Path $env:RUNNER_TEMP 'codesign.pfx'
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:CERT_PFX_BASE64))
+          $cert = Import-PfxCertificate -FilePath $pfx -CertStoreLocation Cert:\CurrentUser\My -Password (ConvertTo-SecureString $env:CERT_PASSWORD -AsPlainText -Force)
+          $sig = Set-AuthenticodeSignature -FilePath $target -Certificate $cert -HashAlgorithm SHA256 -TimestampServer 'http://timestamp.digicert.com'
+          if ($sig.Status -ne 'Valid') { throw ("Authenticode signing failed: " + $sig.Status + ' ' + $sig.StatusMessage) }
+          Get-AuthenticodeSignature $target | Format-List Status, StatusMessage, SignerCertificate | Out-String | Write-Host
+          $hash = (Get-FileHash -Algorithm SHA256 -Path $target).Hash.ToLower()
+          Set-Content -Path (Join-Path $dist 'SHA256SUMS.txt') -Value ($hash + '  check.ps1') -Encoding ascii
+          $env:ASSET_SHA256 = $hash
+          $lines = @(
+            'Signed release of check.ps1 (Authenticode SHA-256 timestamped).',
+            '',
+            'Verify before running elevated:',
+            '  (Get-FileHash .\check.ps1 -Algorithm SHA256).Hash.ToLower()  # compare with SHA256SUMS.txt',
+            '  Get-AuthenticodeSignature .\check.ps1 | Format-List Status, SignerCertificate  # Status must be Valid',
+            '',
+            'SHA256: ' + $hash
+          )
+          Set-Content -Path ./release-notes.md -Value ($lines -join [Environment]::NewLine) -Encoding utf8
+      - name: Publish GitHub release with signed assets
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          $dist = Join-Path $env:RUNNER_TEMP 'dist'
+          $asset = Join-Path $dist 'check.ps1'
+          $sums = Join-Path $dist 'SHA256SUMS.txt'
+          gh release view $env:TAG *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $env:TAG $asset $sums --clobber
+          } else {
+            gh release create $env:TAG $asset $sums --title $env:TAG --notes-file ./release-notes.md --verify-tag
+          }
