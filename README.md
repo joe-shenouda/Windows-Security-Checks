@@ -1,5 +1,7 @@
 # Windows-Security-Checks
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
 [![CI](https://github.com/joe-shenouda/Windows-Security-Checks/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/joe-shenouda/Windows-Security-Checks/actions/workflows/validate.yml) [![Live demo](https://img.shields.io/badge/Live%20demo-online-2ea44f?style=flat-square)](https://joe-shenouda.github.io/Windows-Security-Checks/)
 
 A PowerShell script that checks the security posture of a Windows system and writes the result to a text report. It covers platform security, endpoint protection, access control and policy hardening, and it is built for Windows 11.
