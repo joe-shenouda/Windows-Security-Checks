@@ -647,9 +647,124 @@ function Get-SMBSigningStatus {
     }
 }
 
+function Get-LocalAdminsStatus {
+    try {
+        $members = @(Get-LocalGroupMember -SID 'S-1-5-32-544' -ErrorAction Stop | Where-Object { $_.ObjectClass -eq 'User' })
+        $extra = @($members | Where-Object { $_.Name.Split('\')[-1] -ne 'Administrator' })
+        if ($extra.Count -eq 0) {
+            return New-SecurityCheck -CheckName 'Local Administrators' -Status 'Good' -Message 'Only the built-in Administrator account is a member of the local Administrators group.'
+        }
+        $names = @($extra | Select-Object -First 4 | ForEach-Object { $_.Name })
+        return New-SecurityCheck -CheckName 'Local Administrators' -Status 'Warning' -Message ("$($extra.Count) extra local administrator account(s): " + ($names -join ', ') + '. Review whether every one of them needs admin rights.')
+    } catch {
+        return New-SecurityCheck -CheckName 'Local Administrators' -Status 'Error' -Message "Could not read the local Administrators group. Error: $($_.Exception.Message)"
+    }
+}
+
+function Get-DefenderExclusionsStatus {
+    try {
+        $pref = Get-MpPreference -ErrorAction Stop
+        $paths = @($pref.ExclusionPath | Where-Object { $_ })
+        $procs = @($pref.ExclusionProcess | Where-Object { $_ })
+        $exts  = @($pref.ExclusionExtension | Where-Object { $_ })
+        $total = $paths.Count + $procs.Count + $exts.Count
+        if ($total -eq 0) {
+            return New-SecurityCheck -CheckName 'Defender Exclusions' -Status 'Good' -Message 'No Defender path, process or extension exclusions are configured.'
+        }
+        $samples = @($paths + $procs + $exts | Select-Object -First 5)
+        $broad = @($paths | Where-Object { $_ -match '^[A-Za-z]:\\?$' -or $_ -match 'Downloads|Temp' }).Count
+        $status = if ($broad -gt 0) { 'Bad' } else { 'Warning' }
+        return New-SecurityCheck -CheckName 'Defender Exclusions' -Status $status -Message ("$($paths.Count) path, $($procs.Count) process and $($exts.Count) extension exclusion(s): " + ($samples -join ', ') + '.' + $(if ($broad -gt 0) { ' A broad drive, Downloads or Temp exclusion significantly weakens Defender.' } else { '' }))
+    } catch {
+        return New-SecurityCheck -CheckName 'Defender Exclusions' -Status 'Error' -Message "Could not read Defender exclusions. Error: $($_.Exception.Message)"
+    }
+}
+
+function Get-BitLockerRecoveryStatus {
+    try {
+        $vol = Get-BitLockerVolume -MountPoint $env:SystemDrive -ErrorAction Stop
+        if (-not $vol -or $vol.VolumeStatus -ne 'FullyEncrypted') {
+            return New-SecurityCheck -CheckName 'BitLocker Recovery Key' -Status 'Warning' -Message "System drive is not fully encrypted, so no recovery key protector exists yet (status: $($vol.VolumeStatus))."
+        }
+        $types = @($vol.KeyProtector | ForEach-Object { [string]$_.KeyProtectorType })
+        $hasRecovery = @($types | Where-Object { $_ -match 'RecoveryPassword|NumericalPassword|ExternalKey' }).Count -gt 0
+        if ($hasRecovery) {
+            return New-SecurityCheck -CheckName 'BitLocker Recovery Key' -Status 'Good' -Message ("BitLocker recovery key protector present (" + (($types | Select-Object -Unique) -join ', ') + '). Confirm the key is escrowed in Entra ID or AD.')
+        }
+        return New-SecurityCheck -CheckName 'BitLocker Recovery Key' -Status 'Warning' -Message ("BitLocker protectors found (" + (($types | Select-Object -Unique) -join ', ') + ") but no recovery password protector. Add and back up one: manage-bde -protectors -add C: -RecoveryPassword.")
+    } catch {
+        return New-SecurityCheck -CheckName 'BitLocker Recovery Key' -Status 'Error' -Message "Could not read BitLocker key protectors. Error: $($_.Exception.Message)"
+    }
+}
+
+function Get-AppControlStatus {
+    try {
+        $wdac = 0
+        try {
+            $dg = Get-CimInstance -Namespace 'root/Microsoft/Windows/DeviceGuard' -ClassName Win32_DeviceGuard -ErrorAction Stop
+            if ($null -ne $dg.CodeIntegrityPolicyEnforcementStatus) { $wdac = [int]$dg.CodeIntegrityPolicyEnforcementStatus }
+        } catch { $wdac = 0 }
+        $applockerRules = 0
+        try {
+            $pol = Get-AppLockerPolicy -Effective -ErrorAction Stop
+            if ($pol) { $applockerRules = @($pol.RuleCollections | Where-Object { $_ }).Count }
+        } catch { $applockerRules = 0 }
+        if ($wdac -eq 1 -or $applockerRules -gt 0) {
+            return New-SecurityCheck -CheckName 'AppLocker or WDAC' -Status 'Good' -Message ("Application control is active (WDAC enforcement status: $wdac; AppLocker rule collections: $applockerRules).")
+        }
+        if ($wdac -eq 2) {
+            return New-SecurityCheck -CheckName 'AppLocker or WDAC' -Status 'Warning' -Message 'WDAC is in audit-only mode (status 2). Review the audit events and switch to enforced mode when ready.'
+        }
+        return New-SecurityCheck -CheckName 'AppLocker or WDAC' -Status 'Warning' -Message 'No AppLocker or WDAC code integrity policy is enforced. Consider WDAC or AppLocker to restrict which applications can run.'
+    } catch {
+        return New-SecurityCheck -CheckName 'AppLocker or WDAC' -Status 'Error' -Message "Could not read application control status. Error: $($_.Exception.Message)"
+    }
+}
+
+function Get-TLSStatus {
+    try {
+        $base = 'HKLM:\SYSTEM\CurrentControlSet\Control\SecurityProviders\SCHANNEL\Protocols'
+        $legacy = @('SSL 2.0','SSL 3.0','TLS 1.0','TLS 1.1')
+        $enabled = @()
+        foreach ($name in $legacy) {
+            foreach ($side in @('Client','Server')) {
+                $p = Join-Path (Join-Path $base $name) $side
+                if (Test-Path $p) {
+                    $v = (Get-ItemProperty -Path $p -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled
+                    $d = (Get-ItemProperty -Path $p -Name 'DisabledByDefault' -ErrorAction SilentlyContinue).DisabledByDefault
+                    if ($null -ne $v -and [int]$v -eq 1 -and ($null -eq $d -or [int]$d -eq 0)) { $enabled += ($name + ' ' + $side) }
+                }
+            }
+        }
+        $tls12Server = Join-Path (Join-Path $base 'TLS 1.2') 'Server'
+        $tls12Off = (Test-Path $tls12Server) -and ((Get-ItemProperty -Path $tls12Server -Name 'Enabled' -ErrorAction SilentlyContinue).Enabled -eq 0)
+        if ($enabled.Count -gt 0) {
+            $status = if (@($enabled | Where-Object { $_ -match 'SSL' }).Count -gt 0) { 'Bad' } else { 'Warning' }
+            return New-SecurityCheck -CheckName 'TLS Protocols' -Status $status -Message ('Legacy protocols are enabled: ' + ($enabled -join ', ') + '. Disable SSL 2.0/3.0 and TLS 1.0/1.1 in SCHANNEL settings.')
+        }
+        if ($tls12Off) { return New-SecurityCheck -CheckName 'TLS Protocols' -Status 'Bad' -Message 'TLS 1.2 appears disabled for the server side. Enable TLS 1.2 (and 1.3) in SCHANNEL settings.' }
+        return New-SecurityCheck -CheckName 'TLS Protocols' -Status 'Good' -Message 'No legacy SSL/TLS protocols are explicitly enabled; TLS 1.2+ remains available.'
+    } catch {
+        return New-SecurityCheck -CheckName 'TLS Protocols' -Status 'Error' -Message "Could not read SCHANNEL protocol settings. Error: $($_.Exception.Message)"
+    }
+}
+
+function Get-FirewallRulesStatus {
+    try {
+        $allow = @(Get-NetFirewallRule -Direction Inbound -Action Allow -Enabled True -ErrorAction Stop)
+        $broad = @($allow | Where-Object { @($_.Profile) -contains 'Any' -and @($_.RemoteAddress) -contains 'Any' })
+        if ($broad.Count -gt 25) {
+            return New-SecurityCheck -CheckName 'Firewall Rules' -Status 'Warning' -Message ("$($allow.Count) enabled inbound allow rules, $($broad.Count) open to Any remote address on Any profile. Review and disable rules you do not need.")
+        }
+        return New-SecurityCheck -CheckName 'Firewall Rules' -Status 'Good' -Message ("$($allow.Count) enabled inbound allow rule(s); $($broad.Count) are open to Any remote address on Any profile - within a normal range.")
+    } catch {
+        return New-SecurityCheck -CheckName 'Firewall Rules' -Status 'Error' -Message "Could not read firewall rules. Error: $($_.Exception.Message)"
+    }
+}
+
 # --- Main script ---
 
-$scriptVersion = '2.0'
+$scriptVersion = '3.0'
 
 function Get-RemediationHint {
     param([string]$Name)
@@ -674,7 +789,13 @@ function Get-RemediationHint {
         @('*Execution Policy*', 'Set a sensible execution policy: Set-ExecutionPolicy RemoteSigned (CurrentUser or LocalMachine).'),
         @('*SMBv1*', 'Disable SMBv1: Disable-WindowsOptionalFeature -Online -FeatureName smb1protocol'),
         @('*SMB Signing*', 'Require SMB signing and encryption on client and server (Set-SmbClientConfiguration / Set-SmbServerConfiguration with -RequireSecuritySignature and -EncryptData).'),
-        @('*Audit Policy*', 'Enable Logon/Logoff audit policy: auditpol /set /subcategory:Logon /success:enable /failure:enable')
+        @('*Audit Policy*', 'Enable Logon/Logoff audit policy: auditpol /set /subcategory:Logon /success:enable /failure:enable'),
+        @('*Local Administrators*', 'Remove unnecessary local admin rights: Get-LocalGroupMember -SID S-1-5-32-544, then Remove-LocalGroupMember for accounts that do not need it (prefer just-in-time admin).'),
+        @('*Defender Exclusions*', 'Review Defender exclusions in Windows Security > Virus and threat protection > Manage settings > Exclusions; remove broad drive, Downloads or Temp paths.'),
+        @('*BitLocker Recovery*', 'Add a recovery password protector and back it up to Entra ID / AD: manage-bde -protectors -add C: -RecoveryPassword'),
+        @('*AppLocker or WDAC*', 'Deploy a WDAC or AppLocker policy (start in audit mode, review events, then enforce) to restrict which applications can run.'),
+        @('*TLS Protocols*', 'Disable SSL 2.0/3.0 and TLS 1.0/1.1 via SCHANNEL registry keys or Group Policy (Computer Configuration > Administrative Templates > Network > SSL Configuration Settings) and keep TLS 1.2/1.3 enabled.'),
+        @('*Firewall Rules*', 'Review enabled inbound allow rules: Get-NetFirewallRule -Direction Inbound -Action Allow -Enabled True; disable rules open to Any remote address on Any profile that are not required.')
     )
     foreach ($rule in $rules) {
         if ($Name -like $rule[0]) { return $rule[1] }
@@ -712,6 +833,7 @@ if (-not $Demo) {
         Get-CredentialGuardStatus
         Get-TpmStatus
         Get-BitLockerStatus
+        Get-BitLockerRecoveryStatus
         Get-UACStatus
     )
     $protectionChecks = @(
@@ -720,6 +842,8 @@ if (-not $Demo) {
         Get-ASRStatus
         Get-ControlledFolderAccessStatus
         Get-FirewallStatus
+        Get-FirewallRulesStatus
+        Get-DefenderExclusionsStatus
         Get-WindowsUpdateStatus
     )
     $accessChecks = @(
@@ -728,12 +852,15 @@ if (-not $Demo) {
         Get-RDPStatus
         Get-LAPSStatus
         Get-WindowsHelloStatus
+        Get-LocalAdminsStatus
     )
     $hardeningChecks = @(
         Get-ExecutionPolicyStatus
         Get-SMBv1Status
         Get-SMBSigningStatus
         Get-AuditPolicyStatus
+        Get-AppControlStatus
+        Get-TLSStatus
     )
     $groups = @(
         @{ Title = 'Core platform security'; Checks = $coreChecks },
@@ -752,6 +879,7 @@ else {
             New-SecurityCheck -CheckName 'Credential Guard' -Status 'Warning' -Message 'Credential Guard is not running; LSA protection is the only mitigation.'
             New-SecurityCheck -CheckName 'TPM' -Status 'Good' -Message 'TPM 2.0 is present, ready and enabled.'
             New-SecurityCheck -CheckName 'BitLocker' -Status 'Good' -Message 'BitLocker is on for the system drive (XTS-AES 256, fully encrypted).'
+            New-SecurityCheck -CheckName 'BitLocker Recovery Key' -Status 'Good' -Message 'Recovery password protector present (Tpm, RecoveryPassword). Confirm the key is escrowed in Entra ID.'
             New-SecurityCheck -CheckName 'User Account Control (UAC)' -Status 'Good' -Message 'UAC is enabled with the secure desktop prompt.'
         ) },
         @{ Title = 'Protection'; Checks = @(
@@ -760,6 +888,8 @@ else {
             New-SecurityCheck -CheckName 'Attack Surface Reduction (ASR)' -Status 'Warning' -Message '3 critical ASR rules are not in Block mode.'
             New-SecurityCheck -CheckName 'Controlled Folder Access' -Status 'Good' -Message 'Controlled folder access is enabled.'
             New-SecurityCheck -CheckName 'Firewall' -Status 'Good' -Message 'Windows Firewall is enabled for all profiles.'
+            New-SecurityCheck -CheckName 'Firewall Rules' -Status 'Good' -Message '24 enabled inbound allow rules; 6 are open to Any remote address on Any profile - within a normal range.'
+            New-SecurityCheck -CheckName 'Defender Exclusions' -Status 'Warning' -Message '1 path, 0 process and 0 extension exclusion(s): C:\Users\SKIKK\Downloads.'
             New-SecurityCheck -CheckName 'Windows Update' -Status 'Bad' -Message '4 updates are pending and automatic updates are disabled.'
         ) },
         @{ Title = 'Access control'; Checks = @(
@@ -768,12 +898,15 @@ else {
             New-SecurityCheck -CheckName 'Remote Desktop (RDP)' -Status 'Good' -Message 'RDP is disabled or requires NLA with the TLS layer.'
             New-SecurityCheck -CheckName 'LAPS' -Status 'Bad' -Message 'Windows LAPS is not configured.'
             New-SecurityCheck -CheckName 'Windows Hello for Business' -Status 'Good' -Message 'Windows Hello for Business is enrolled.'
+            New-SecurityCheck -CheckName 'Local Administrators' -Status 'Warning' -Message '1 extra local administrator account: ACME\helpdesk-admin. Review whether every one of them needs admin rights.'
         ) },
         @{ Title = 'Policy and hardening'; Checks = @(
             New-SecurityCheck -CheckName 'PowerShell Execution Policy' -Status 'Warning' -Message 'The effective execution policy for the machine is Unrestricted.'
             New-SecurityCheck -CheckName 'SMBv1' -Status 'Good' -Message 'SMBv1 is disabled.'
             New-SecurityCheck -CheckName 'SMB Signing and Encryption' -Status 'Warning' -Message 'SMB signing is required for the server but not the client.'
             New-SecurityCheck -CheckName 'Audit Policy (Logon/Logoff)' -Status 'Good' -Message 'Logon/Logoff audit policy records Success and Failure events.'
+            New-SecurityCheck -CheckName 'AppLocker or WDAC' -Status 'Warning' -Message 'No AppLocker or WDAC code integrity policy is enforced. Consider WDAC or AppLocker to restrict which applications can run.'
+            New-SecurityCheck -CheckName 'TLS Protocols' -Status 'Good' -Message 'No legacy SSL/TLS protocols are explicitly enabled; TLS 1.2+ remains available.'
         ) }
     )
 }
@@ -1191,6 +1324,12 @@ const DATA = __REPORT_DATA__;
   ring.style.setProperty('--score', DATA.score);
   ring.style.setProperty('--sc', DATA.score >= 80 ? '#22c55e' : (DATA.score >= 60 ? '#f59e0b' : '#ef4444'));
   document.getElementById('chips').innerHTML = ['Good','Warning','Bad','Error'].map(k => '<span class="chip ' + S[k][1] + '">' + DATA.counts[k] + ' ' + k + '</span>').join('');
+  const dist = document.createElement('div');
+  dist.style.cssText = 'display:flex;height:10px;border-radius:6px;overflow:hidden;margin:8px 0 12px;background:rgba(255,255,255,.08)';
+  const distCols = {Good:'#22c55e', Warning:'#f59e0b', Bad:'#ef4444', Error:'#94a3b8'};
+  dist.innerHTML = ['Good','Warning','Bad','Error'].map(k => '<i title="' + k + ': ' + DATA.counts[k] + '" style="flex:' + Math.max(0, DATA.counts[k]) + ';background:' + distCols[k] + ';display:block"></i>').join('');
+  const chipsEl = document.getElementById('chips');
+  if (chipsEl && chipsEl.parentNode) chipsEl.parentNode.insertBefore(dist, chipsEl.nextSibling);
   document.getElementById('cats').innerHTML = DATA.categories.map(c => {
     const col = c.score >= 80 ? '#22c55e' : (c.score >= 60 ? '#f59e0b' : '#ef4444');
     return '<div class="cat"><b>' + esc(c.title) + '</b><div class="bar"><i style="width:' + c.score + '%;background:' + col + '"></i></div><small>' + c.score + '/100  |  ' + (c.total - c.issues) + ' of ' + c.total + ' passed</small></div>';
