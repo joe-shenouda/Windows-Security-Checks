@@ -65,8 +65,11 @@
       <div class="actions">
         <a class="btn primary" href="sample-report.html">View sample HTML report</a>
         <a class="btn" href="https://github.com/joe-shenouda/Windows-Security-Checks">Source &amp; docs on GitHub</a>
-        <a class="btn" href="https://raw.githubusercontent.com/joe-shenouda/Windows-Security-Checks/main/check.ps1" download>Download check.ps1</a>
+        <a class="btn" href="https://github.com/joe-shenouda/Windows-Security-Checks/releases/latest/download/check.ps1">Download check.ps1 (latest release)</a>
+        <a class="btn" href="https://github.com/joe-shenouda/Windows-Security-Checks/releases/latest/download/SHA256SUMS.txt">SHA256SUMS.txt</a>
+        <a class="btn" href="https://github.com/joe-shenouda/Windows-Security-Checks/releases/latest">All releases</a>
       </div>
+      <p class="note">Download from a tagged release and verify before running elevated: <code>(Get-FileHash .\\check.ps1 -Algorithm SHA256).Hash.ToLower()</code> must match <code>SHA256SUMS.txt</code>, and <code>Get-AuthenticodeSignature .\\check.ps1</code> must report <code>Status : Valid</code>. If either check fails, stop.</p>
       <div class="badges">
         <a href="https://github.com/joe-shenouda/Windows-Security-Checks/actions/workflows/validate.yml"><img src="https://github.com/joe-shenouda/Windows-Security-Checks/actions/workflows/validate.yml/badge.svg?branch=main" alt="CI status" /></a>
         <img src="https://img.shields.io/badge/PowerShell-5.1%2B-blue.svg" alt="PowerShell 5.1+" />
