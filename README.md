@@ -150,6 +150,13 @@ Example:
 .\check.ps1 -Demo -OpenReport     # preview the dashboard on any machine
 ```
 
+## Roadmap
+
+- **Signed release builds:** publish Authenticode-signed releases once the signing certificate secrets are configured (the Signed Release workflow is intentionally gated today).
+- **Deeper Windows 11 checks:** add Credential Guard readiness, BitLocker recovery-key escrow and Defender ASR exclusion reviews.
+- **Machine-readable output:** add `-Json` and `-Sarif` reports alongside the text report for dashboards and Code Scanning.
+- **Posture drift tracking:** compare scans over time to flag regressions between checks.
+
 ## Support
 
 
