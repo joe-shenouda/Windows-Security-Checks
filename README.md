@@ -58,7 +58,7 @@ Each check reports one of four results: Good, Bad, Warning or Error. The script 
 
 ## Usage (verified release)
 
-1. Download `check.ps1` and `SHA256SUMS.txt` from the [latest tagged release](https://github.com/joe-shenouda/Windows-Security-Checks/releases/latest). Release assets are built by the Signed release workflow; do not run copies from unknown mirrors.
+1. Download `check.ps1` and `SHA256SUMS.txt` from the [latest tagged release](https://github.com/joe-shenouda/Windows-Security-Checks/releases/latest). Release assets come from the tagged commit and are published by the Signed release workflow once the signing certificate is configured; do not run copies from unknown mirrors.
 2. Verify the hash and Authenticode signature before running elevated (see below).
 3. Open PowerShell as an administrator, go to the download folder and run `.\check.ps1`.
 4. Follow the prompts.
@@ -155,7 +155,7 @@ Example:
 
 ## Roadmap
 
-- **Signed release builds:** publish Authenticode-signed releases once the signing certificate secrets are configured (the Signed Release workflow is intentionally gated today).
+- **Signed release builds:** publish Authenticode-signed releases once the signing certificate secrets are configured (the Signed Release workflow is intentionally gated today; releases published before the signing certificate is configured are unsigned).
 - **Deeper Windows 11 checks:** add Credential Guard readiness, BitLocker recovery-key escrow and Defender ASR exclusion reviews.
 - **Machine-readable output:** add `-Json` and `-Sarif` reports alongside the text report for dashboards and Code Scanning.
 - **Posture drift tracking:** compare scans over time to flag regressions between checks.
