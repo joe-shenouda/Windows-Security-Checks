@@ -3,6 +3,12 @@ name: Signed release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build, sign and publish (for example the current release tag)"
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -13,6 +19,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
       - name: Ensure Pester
         shell: pwsh
         run: |
@@ -64,7 +72,7 @@ jobs:
         shell: pwsh
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ github.ref_name }}
+          TAG: ${{ inputs.tag || github.ref_name }}
         run: |
           $dist = Join-Path $env:RUNNER_TEMP 'dist'
           $asset = Join-Path $dist 'check.ps1'
@@ -75,3 +83,4 @@ jobs:
           } else {
             gh release create $env:TAG $asset $sums --title $env:TAG --notes-file ./release-notes.md --verify-tag
           }
+          if ($LASTEXITCODE -eq 0) { gh release edit $env:TAG --notes-file ./release-notes.md }
