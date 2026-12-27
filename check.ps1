@@ -1,4 +1,4 @@
-﻿# Windows-Security-Checks
+# Windows-Security-Checks
 # Security posture checks for Windows 11.
 # Run from an elevated PowerShell session.
 #
@@ -14,16 +14,17 @@
 param(
     [switch]$Demo,
     [string]$OutputDir = ".",
-    [ValidateSet('Text', 'Html', 'Json', 'Csv')]
+    [ValidateSet('Text', 'Html', 'Json', 'Csv', 'Sarif')]
     [string[]]$Format = @('Text', 'Html'),
     [switch]$OpenReport,
     [switch]$Fix,
-    [switch]$NoPause
+    [switch]$NoPause,
+    [string]$MergeReports
 )
 
 # --- Administrator check ---
 
-if (-not $Demo) {
+if (-not $Demo -and -not $MergeReports) {
     if (-NOT ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
         Write-Host "Administrator privileges are required for this script. Please run the script as an Administrator." -ForegroundColor Red
         if (-not $NoPause) { Read-Host "Press Enter to exit..." }
@@ -803,6 +804,49 @@ function Get-RemediationHint {
     return ''
 }
 
+function Get-ComplianceMapping {
+    param([string]$Name)
+    $map = @(
+        @('*Memory Integrity*',        'CIS 18.9.5.1',  'NIS2 Art.21(2)(a)', 'ISO27001 A.8.8'),
+        @('*Credential Guard*',        'CIS 18.9.5.2',  'NIS2 Art.21(2)(i)', 'ISO27001 A.8.5'),
+        @('*Secure Boot*',             'CIS 18.9.5.1',  'NIS2 Art.21(2)(a)', 'ISO27001 A.8.9'),
+        @('*TPM*',                     'CIS 18.9.10.1', 'NIS2 Art.21(2)(h)', 'ISO27001 A.8.24'),
+        @('*BitLocker Recovery*',      'CIS 18.10.9.2', 'NIS2 Art.21(2)(c)', 'ISO27001 A.8.24'),
+        @('*BitLocker*',               'CIS 18.10.9.1', 'NIS2 Art.21(2)(h)', 'ISO27001 A.8.24'),
+        @('*User Account Control*',    'CIS 2.3.17.1',  'NIS2 Art.21(2)(i)', 'ISO27001 A.8.2'),
+        @('*Defender Exclusions*',     'CIS 18.10.43.4','NIS2 Art.21(2)(a)', 'ISO27001 A.8.7'),
+        @('*Defender (enhanced)*',     'CIS 18.10.43.6','NIS2 Art.21(2)(a)', 'ISO27001 A.8.7'),
+        @('*Defender*',                'CIS 18.10.43.1','NIS2 Art.21(2)(a)', 'ISO27001 A.8.7'),
+        @('*Attack Surface Reduction*','CIS 18.10.43.5','NIS2 Art.21(2)(a)', 'ISO27001 A.8.7'),
+        @('*Controlled Folder Access*','CIS 18.10.43.5','NIS2 Art.21(2)(c)', 'ISO27001 A.8.7'),
+        @('*Firewall Rules*',          'CIS 9.1.1',     'NIS2 Art.21(2)(e)', 'ISO27001 A.8.20'),
+        @('*Firewall*',                'CIS 9.1.1',     'NIS2 Art.21(2)(e)', 'ISO27001 A.8.20'),
+        @('*Windows Update*',          'CIS 18.10.92.2','NIS2 Art.21(2)(e)', 'ISO27001 A.8.8'),
+        @('*Guest Account*',           'CIS 2.3.1.2',   'NIS2 Art.21(2)(i)', 'ISO27001 A.5.15'),
+        @('*Network Sharing*',         'CIS 2.3.10.1',  'NIS2 Art.21(2)(i)', 'ISO27001 A.8.20'),
+        @('*Remote Desktop*',          'CIS 18.10.57.3','NIS2 Art.21(2)(i)', 'ISO27001 A.8.20'),
+        @('*LAPS*',                    'CIS 18.10.41.1','NIS2 Art.21(2)(i)', 'ISO27001 A.8.2'),
+        @('*Windows Hello*',           'CIS 18.10.9.3', 'NIS2 Art.21(2)(j)', 'ISO27001 A.8.5'),
+        @('*Execution Policy*',        'CIS 18.10.90.1','NIS2 Art.21(2)(a)', 'ISO27001 A.8.19'),
+        @('*SMBv1*',                   'CIS 18.4.4',    'NIS2 Art.21(2)(e)', 'ISO27001 A.8.20'),
+        @('*SMB Signing*',             'CIS 2.3.8.1',   'NIS2 Art.21(2)(h)', 'ISO27001 A.8.24'),
+        @('*Audit Policy*',            'CIS 17.5.1',    'NIS2 Art.21(2)(b)', 'ISO27001 A.8.15'),
+        @('*Local Administrators*',    'CIS 2.3.1.1',   'NIS2 Art.21(2)(i)', 'ISO27001 A.8.2'),
+        @('*AppLocker or WDAC*',       'CIS 18.9.5.3',  'NIS2 Art.21(2)(a)', 'ISO27001 A.8.19'),
+        @('*TLS Protocols*',           'CIS 18.4.1',    'NIS2 Art.21(2)(h)', 'ISO27001 A.8.24')
+    )
+    foreach ($entry in $map) {
+        if ($Name -like $entry[0]) {
+            return [ordered]@{
+                cis      = $entry[1]
+                nis2     = $entry[2]
+                iso27001 = $entry[3]
+            }
+        }
+    }
+    return [ordered]@{ cis = 'CIS General'; nis2 = 'NIS2 Art.21(2)(a)'; iso27001 = 'ISO27001 A.8.9' }
+}
+
 function Get-GradeBand {
     param([int]$Score)
     if ($Score -ge 90) { return @{ Grade = 'A'; Label = 'Excellent'; Color = 'Green' } }
@@ -810,6 +854,153 @@ function Get-GradeBand {
     if ($Score -ge 70) { return @{ Grade = 'C'; Label = 'Fair'; Color = 'Yellow' } }
     if ($Score -ge 60) { return @{ Grade = 'D'; Label = 'Weak'; Color = 'Yellow' } }
     return @{ Grade = 'F'; Label = 'Critical'; Color = 'Red' }
+}
+
+function ConvertTo-SarifReport {
+    param(
+        [Parameter(Mandatory = $true)]
+        [object]$ReportObject
+    )
+    $rules = @()
+    $sarifResults = @()
+    $idx = 0
+    foreach ($chk in @($ReportObject.checks)) {
+        $idx++
+        $ruleId = 'WSC-{0:D2}' -f $idx
+        $tags = @()
+        if ($chk.controls) {
+            if ($chk.controls.cis)      { $tags += [string]$chk.controls.cis }
+            if ($chk.controls.nis2)     { $tags += [string]$chk.controls.nis2 }
+            if ($chk.controls.iso27001) { $tags += [string]$chk.controls.iso27001 }
+        }
+        $rules += [ordered]@{
+            id               = $ruleId
+            name             = [string]$chk.name
+            shortDescription = [ordered]@{ text = [string]$chk.name }
+            help             = [ordered]@{ text = if ($chk.remediation) { [string]$chk.remediation } else { [string]$chk.message } }
+            properties       = [ordered]@{ category = [string]$chk.category; tags = $tags }
+        }
+        if ($chk.status -ne 'Good') {
+            $lvl = if ($chk.status -eq 'Warning') { 'warning' } else { 'error' }
+            $sarifResults += [ordered]@{
+                ruleId    = $ruleId
+                level     = $lvl
+                message   = [ordered]@{ text = ("[" + $chk.status + "] " + $chk.name + ": " + $chk.message) }
+                locations = @(
+                    [ordered]@{
+                        physicalLocation = [ordered]@{
+                            artifactLocation = [ordered]@{ uri = ("host://" + $ReportObject.computer) }
+                        }
+                    }
+                )
+            }
+        }
+    }
+    return [ordered]@{
+        '$schema' = 'https://json.schemastore.org/sarif-2.1.0.json'
+        version   = '2.1.0'
+        runs      = @(
+            [ordered]@{
+                tool    = [ordered]@{
+                    driver = [ordered]@{
+                        name           = 'Windows-Security-Checks'
+                        version        = [string]$ReportObject.version
+                        informationUri = 'https://github.com/joe-shenouda/Windows-Security-Checks'
+                        rules          = $rules
+                    }
+                }
+                results = $sarifResults
+            }
+        )
+    }
+}
+
+# --- Fleet rollup mode (-MergeReports) ---
+
+if ($MergeReports) {
+    if (-not (Test-Path -LiteralPath $MergeReports -PathType Container)) {
+        Write-Host ("MergeReports directory not found: '" + $MergeReports + "'") -ForegroundColor Red
+        exit 1
+    }
+    if (-not (Test-Path -LiteralPath $OutputDir)) { New-Item -ItemType Directory -Force -Path $OutputDir | Out-Null }
+    $resolvedOut = (Resolve-Path -LiteralPath $OutputDir).Path
+    $jsonFiles = @(Get-ChildItem -LiteralPath $MergeReports -Filter '*.json' -File -ErrorAction SilentlyContinue)
+    $hostRows = @()
+    $failingCounts = @{}
+    foreach ($jf in $jsonFiles) {
+        try {
+            $doc = Get-Content -LiteralPath $jf.FullName -Raw | ConvertFrom-Json -ErrorAction Stop
+            if ($null -eq $doc.checks) { continue }
+            $goodC = @($doc.checks | Where-Object { $_.status -eq 'Good' }).Count
+            $warnC = @($doc.checks | Where-Object { $_.status -eq 'Warning' }).Count
+            $badC  = @($doc.checks | Where-Object { $_.status -eq 'Bad' }).Count
+            $errC  = @($doc.checks | Where-Object { $_.status -eq 'Error' }).Count
+            $topBad = @($doc.checks | Where-Object { $_.status -ne 'Good' } | Select-Object -First 3 | ForEach-Object { $_.name }) -join '; '
+            foreach ($c in @($doc.checks | Where-Object { $_.status -ne 'Good' })) {
+                $cn = [string]$c.name
+                if (-not $failingCounts.ContainsKey($cn)) {
+                    $ctrl = if ($c.controls) { $c.controls } else { Get-ComplianceMapping -Name $cn }
+                    $failingCounts[$cn] = @{ Count = 0; CIS = $ctrl.cis; NIS2 = $ctrl.nis2; ISO = $ctrl.iso27001 }
+                }
+                $failingCounts[$cn].Count++
+            }
+            $hostRows += [PSCustomObject]@{
+                Computer    = [string]$doc.computer
+                Score       = [int]$doc.score
+                Grade       = [string]$doc.grade
+                Good        = $goodC
+                Warning     = $warnC
+                Bad         = $badC
+                Error       = $errC
+                GeneratedAt = [string]$doc.generatedAt
+                TopIssues   = $topBad
+            }
+        } catch {
+            Write-Host ("Skipping invalid JSON file '" + $jf.Name + "': " + $_.Exception.Message) -ForegroundColor Yellow
+        }
+    }
+    if ($hostRows.Count -eq 0) {
+        Write-Host ("No valid Windows-Security-Checks JSON reports found in '" + $MergeReports + "'.") -ForegroundColor Yellow
+        exit 1
+    }
+    $fleetStamp = Get-Date -Format 'yyyyMMdd_HHmmss'
+    $fleetCsvPath = Join-Path $resolvedOut ("FleetScorecard_" + $fleetStamp + ".csv")
+    $fleetHtmlPath = Join-Path $resolvedOut ("FleetScorecard_" + $fleetStamp + ".html")
+    $hostRows | Sort-Object Score | Export-Csv -Path $fleetCsvPath -NoTypeInformation -Encoding UTF8
+    $avgScore = [int][math]::Round(($hostRows | Measure-Object -Property Score -Average).Average)
+    $rowsHtml = ($hostRows | Sort-Object Score | ForEach-Object {
+        "<tr><td>" + [System.Net.WebUtility]::HtmlEncode($_.Computer) + "</td><td><b>" + $_.Score + "/100</b> (" + [System.Net.WebUtility]::HtmlEncode($_.Grade) + ")</td><td>" + $_.Good + "</td><td>" + $_.Warning + "</td><td>" + $_.Bad + "</td><td>" + [System.Net.WebUtility]::HtmlEncode($_.TopIssues) + "</td></tr>"
+    }) -join "`n"
+    $topFailHtml = ($failingCounts.GetEnumerator() | Sort-Object { $_.Value.Count } -Descending | Select-Object -First 10 | ForEach-Object {
+        "<tr><td>" + [System.Net.WebUtility]::HtmlEncode($_.Key) + "</td><td>" + $_.Value.Count + "/" + $hostRows.Count + "</td><td>" + [System.Net.WebUtility]::HtmlEncode($_.Value.CIS + ' / ' + $_.Value.NIS2 + ' / ' + $_.Value.ISO) + "</td></tr>"
+    }) -join "`n"
+    $fleetHtml = @"
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Windows Security Fleet Scorecard</title>
+<style>
+body{margin:0;background:#0b1120;color:#e5e7eb;font:15px/1.5 -apple-system,Segoe UI,Roboto,sans-serif}
+.wrap{max-width:1100px;margin:0 auto;padding:28px 20px 60px}
+.card{background:#111a2e;border:1px solid #1e2a44;border-radius:12px;padding:18px;margin-bottom:18px}
+table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:10px;border-bottom:1px solid #1e2a44}
+th{color:#94a3b8;font-size:13px;text-transform:uppercase}
+</style>
+</head>
+<body><div class="wrap">
+<h1>Windows Security Fleet Scorecard</h1>
+<div class="card"><b>Hosts:</b> $($hostRows.Count) &middot; <b>Average Score:</b> $avgScore/100 &middot; <b>Generated:</b> $(Get-Date -Format 'yyyy-MM-dd HH:mm')</div>
+<div class="card"><h2>Host Posture</h2><table><thead><tr><th>Computer</th><th>Score</th><th>Good</th><th>Warning</th><th>Bad</th><th>Top Issues</th></tr></thead><tbody>$rowsHtml</tbody></table></div>
+<div class="card"><h2>Most Common Failing Controls</h2><table><thead><tr><th>Check</th><th>Affected Hosts</th><th>Compliance Mappings</th></tr></thead><tbody>$topFailHtml</tbody></table></div>
+</div></body></html>
+"@
+    Set-Content -Path $fleetHtmlPath -Value $fleetHtml -Encoding UTF8
+    Write-Host ("Fleet CSV saved to '" + $fleetCsvPath + "'") -ForegroundColor Green
+    Write-Host ("Fleet HTML saved to '" + $fleetHtmlPath + "'") -ForegroundColor Green
+    if ($OpenReport) { Start-Process $fleetHtmlPath }
+    if (-not $NoPause) { Read-Host "Press Enter to exit..." }
+    exit 0
 }
 
 # --- Collection ---
@@ -1023,6 +1214,7 @@ foreach ($group in $groups) {
             status      = $r.Status
             message     = $r.Message
             remediation = (Get-RemediationHint -Name $r.CheckName)
+            controls    = (Get-ComplianceMapping -Name $r.CheckName)
         }
     }
 }
@@ -1215,6 +1407,9 @@ if ($Format -contains 'Csv') {
                 Category    = $cm.category
                 Check       = $cm.name
                 Status      = $cm.status
+                CIS         = if ($cm.controls) { $cm.controls.cis } else { '' }
+                NIS2        = if ($cm.controls) { $cm.controls.nis2 } else { '' }
+                ISO27001    = if ($cm.controls) { $cm.controls.iso27001 } else { '' }
                 Message     = $cm.message
                 Remediation = $cm.remediation
             }
@@ -1224,6 +1419,20 @@ if ($Format -contains 'Csv') {
         Write-Host ("CSV report saved to '" + $csvPath + "'") -ForegroundColor Green
     } catch {
         Write-Host ("Failed to save CSV report: " + $_.Exception.Message) -ForegroundColor Red
+    }
+}
+
+# --- SARIF 2.1.0 report ---
+
+if ($Format -contains 'Sarif') {
+    $sarifPath = Join-Path $OutputDir ($baseName + ".sarif")
+    try {
+        $sarifObj = ConvertTo-SarifReport -ReportObject $reportObject
+        $sarifObj | ConvertTo-Json -Depth 10 | Set-Content -Path $sarifPath -Encoding UTF8 -ErrorAction Stop
+        $written += $sarifPath
+        Write-Host ("SARIF report saved to '" + $sarifPath + "'") -ForegroundColor Green
+    } catch {
+        Write-Host ("Failed to save SARIF report: " + $_.Exception.Message) -ForegroundColor Red
     }
 }
 
@@ -1361,11 +1570,16 @@ const DATA = __REPORT_DATA__;
     const cats = [];
     DATA.checks.forEach(c => { if (cats.indexOf(c.category) < 0) cats.push(c.category); });
     for (const cat of cats) {
-      const items = DATA.checks.filter(c => c.category === cat).filter(c => (filterMode === 'all' || c.status !== 'Good') && (!q || (c.name + ' ' + c.message + ' ' + (c.remediation || '')).toLowerCase().indexOf(q) >= 0));
+      const items = DATA.checks.filter(c => c.category === cat).filter(c => {
+        const ctrlText = c.controls ? [c.controls.cis, c.controls.nis2, c.controls.iso27001].join(' ') : '';
+        return (filterMode === 'all' || c.status !== 'Good') && (!q || (c.name + ' ' + c.message + ' ' + (c.remediation || '') + ' ' + ctrlText).toLowerCase().indexOf(q) >= 0);
+      });
       if (!items.length) continue;
       shown += items.length;
-      html += '<div class="group"><h3>' + esc(cat) + '</h3><div class="card" style="padding:0;overflow:hidden">' + items.map(c =>
-        '<div class="row"><div><span class="badge ' + S[c.status][1] + '">' + S[c.status][0] + '</span></div><div class="name">' + esc(c.name) + '</div><div class="msg">' + esc(c.message) + ((c.status !== 'Good' && c.remediation) ? '<div class="fix">Fix: ' + esc(c.remediation) + '</div>' : '') + '</div></div>').join('') + '</div></div>';
+      html += '<div class="group"><h3>' + esc(cat) + '</h3><div class="card" style="padding:0;overflow:hidden">' + items.map(c => {
+        const ctrl = c.controls ? '<div class="sub" style="margin-top:4px;font-size:12px">' + esc([c.controls.cis, c.controls.nis2, c.controls.iso27001].filter(Boolean).join(' / ')) + '</div>' : '';
+        return '<div class="row"><div><span class="badge ' + S[c.status][1] + '">' + S[c.status][0] + '</span></div><div class="name">' + esc(c.name) + ctrl + '</div><div class="msg">' + esc(c.message) + ((c.status !== 'Good' && c.remediation) ? '<div class="fix">Fix: ' + esc(c.remediation) + '</div>' : '') + '</div></div>';
+      }).join('') + '</div></div>';
     }
     list.innerHTML = html || '<div class="card">No checks match this filter.</div>';
     document.getElementById('foot').innerHTML = shown + ' of ' + DATA.checks.length + ' checks shown  |  generated ' + gen.toLocaleString() + '  |  Windows-Security-Checks v' + DATA.version + (DATA.demo ? '  |  demo data' : '') + '<br>Created by <a href="https://www.shenouda.nl" target="_blank" rel="noopener">Joe Shenouda</a> &middot; <a href="https://www.shenouda.nl" target="_blank" rel="noopener">shenouda.nl</a>';
