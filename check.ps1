@@ -972,7 +972,7 @@ if ($MergeReports) {
         "<tr><td>" + [System.Net.WebUtility]::HtmlEncode($_.Computer) + "</td><td><b>" + $_.Score + "/100</b> (" + [System.Net.WebUtility]::HtmlEncode($_.Grade) + ")</td><td>" + $_.Good + "</td><td>" + $_.Warning + "</td><td>" + $_.Bad + "</td><td>" + [System.Net.WebUtility]::HtmlEncode($_.TopIssues) + "</td></tr>"
     }) -join "`n"
     $topFailHtml = ($failingCounts.GetEnumerator() | Sort-Object { $_.Value.Count } -Descending | Select-Object -First 10 | ForEach-Object {
-        "<tr><td>" + [System.Net.WebUtility]::HtmlEncode($_.Key) + "</td><td>" + $_.Value.Count + "/" + $hostRows.Count + "</td><td>" + [System.Net.WebUtility]::HtmlEncode($_.Value.CIS + ' · ' + $_.Value.NIS2 + ' · ' + $_.Value.ISO) + "</td></tr>"
+        "<tr><td>" + [System.Net.WebUtility]::HtmlEncode($_.Key) + "</td><td>" + $_.Value.Count + "/" + $hostRows.Count + "</td><td>" + [System.Net.WebUtility]::HtmlEncode($_.Value.CIS + ' / ' + $_.Value.NIS2 + ' / ' + $_.Value.ISO) + "</td></tr>"
     }) -join "`n"
     $fleetHtml = @"
 <!DOCTYPE html>
@@ -1577,7 +1577,7 @@ const DATA = __REPORT_DATA__;
       if (!items.length) continue;
       shown += items.length;
       html += '<div class="group"><h3>' + esc(cat) + '</h3><div class="card" style="padding:0;overflow:hidden">' + items.map(c => {
-        const ctrl = c.controls ? '<div class="sub" style="margin-top:4px;font-size:12px">' + esc([c.controls.cis, c.controls.nis2, c.controls.iso27001].filter(Boolean).join(' · ')) + '</div>' : '';
+        const ctrl = c.controls ? '<div class="sub" style="margin-top:4px;font-size:12px">' + esc([c.controls.cis, c.controls.nis2, c.controls.iso27001].filter(Boolean).join(' / ')) + '</div>' : '';
         return '<div class="row"><div><span class="badge ' + S[c.status][1] + '">' + S[c.status][0] + '</span></div><div class="name">' + esc(c.name) + ctrl + '</div><div class="msg">' + esc(c.message) + ((c.status !== 'Good' && c.remediation) ? '<div class="fix">Fix: ' + esc(c.remediation) + '</div>' : '') + '</div></div>';
       }).join('') + '</div></div>';
     }
