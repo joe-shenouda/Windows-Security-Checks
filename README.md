@@ -57,9 +57,20 @@ Created by Joe Shenouda (www.shenouda.nl)
 
 Each check reports one of four results: Good, Bad, Warning or Error. The script also writes a full report to a timestamped text file.
 
-## Usage (verified release)
+## Usage
 
-1. Download `check.ps1` and `SHA256SUMS.txt` from the [latest tagged release](https://github.com/joe-shenouda/Windows-Security-Checks/releases/latest). Release assets come from the tagged commit and are published by the Signed release workflow once the signing certificate is configured; do not run copies from unknown mirrors.
+### Option A: Windows exe (easiest)
+
+1. Download `Windows-Security-Checks.exe` and `SHA256SUMS.txt` from the [latest tagged release](https://github.com/joe-shenouda/Windows-Security-Checks/releases/latest). Release assets come from the tagged commit; do not run copies from unknown mirrors.
+2. Verify the SHA-256 (see below).
+3. Run `Windows-Security-Checks.exe` from an **Administrator** terminal (or right-click -> Run as administrator). It runs the exact `check.ps1` from the tagged commit and accepts the same arguments; for example `.\Windows-Security-Checks.exe -Format Json` or `-Demo -NoPause`.
+4. Follow the prompts.
+
+The exe is built with PS2EXE from the tagged `check.ps1` and needs the built-in Windows PowerShell 5.1 runtime that ships with Windows 10/11. Builds are unsigned until code-signing certificate secrets are configured, so Windows SmartScreen may show an "Unknown publisher" warning; verify the SHA-256 first.
+
+### Option B: PowerShell script (minor option)
+
+1. Download `check.ps1` and `SHA256SUMS.txt` from the [latest tagged release](https://github.com/joe-shenouda/Windows-Security-Checks/releases/latest). Release assets come from the tagged commit; do not run copies from unknown mirrors.
 2. Verify the hash and Authenticode signature before running elevated (see below).
 3. Open PowerShell as an administrator, go to the download folder and run `.\check.ps1`.
 4. Follow the prompts.
@@ -69,17 +80,18 @@ The script needs an elevated session, and it uses the Defender and SMB cmdlets, 
 ## Verify before you run (elevated)
 
 ```powershell
-# 1) SHA-256 must match SHA256SUMS.txt (and the hash in the release notes)
+# 1) SHA-256 must match the published SHA256SUMS.txt
+(Get-FileHash .\Windows-Security-Checks.exe -Algorithm SHA256).Hash.ToLower()
 (Get-FileHash .\check.ps1 -Algorithm SHA256).Hash.ToLower()
 
-# 2) Authenticode signature must report Status : Valid
+# 2) Authenticode signature (signed releases only; unsigned builds report NotSigned)
 Get-AuthenticodeSignature .\check.ps1 | Format-List Status, StatusMessage, SignerCertificate
 
 # 3) Fetch the published hash file for the latest tagged release
 curl.exe -L -s https://github.com/joe-shenouda/Windows-Security-Checks/releases/latest/download/SHA256SUMS.txt
 ```
 
-If the signature is not Valid or the hash does not match, stop and do not run the script with elevated rights.
+If the hash does not match, stop. If you are running a signed release, also require `Status : Valid`; the unsigned exe/PS1 assets published while certificate secrets are not configured report `NotSigned`, so verify the SHA-256 against the release first.
 
 `-ExecutionPolicy Bypass` is not needed for a signed release. Reserve it for local development from source and never bypass execution policy for a script downloaded from the internet.
 
