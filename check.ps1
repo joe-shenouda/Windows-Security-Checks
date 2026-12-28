@@ -1513,7 +1513,12 @@ input[type=search]{flex:1;min-width:180px;background:#0e1628;border:1px solid va
   <div class="tools">
     <button class="btn active" id="f-all">All</button>
     <button class="btn" id="f-issues">Issues only</button>
-    <input type="search" id="q" placeholder="Search checks, messages, fixes...">
+    <button class="btn" id="f-bad">Bad</button>
+    <button class="btn" id="f-warn">Warning</button>
+    <select class="btn" id="f-fw" aria-label="Compliance framework"><option value="">All Frameworks</option><option value="cis">CIS</option><option value="nis2">NIS2</option><option value="iso27001">ISO 27001</option></select>
+    <input type="search" id="q" placeholder="Search checks, messages, controls, fixes...">
+    <label class="btn" style="cursor:pointer">Compare Baseline JSON<input type="file" id="base-file" accept=".json" style="display:none"></label>
+    <button class="btn" id="dl-fix">Download Fix Plan (.ps1)</button>
   </div>
   <div id="list"></div>
   <footer id="foot"></footer>
@@ -1545,8 +1550,11 @@ const DATA = __REPORT_DATA__;
   }).join('');
   const arr = v => Array.isArray(v) ? v : (v ? [v] : []);
   const hist = document.getElementById('hist');
-  if (DATA.history) {
-    const h = DATA.history;
+  function renderHistory(h){
+    if (!h) {
+      hist.innerHTML = '<div class="card" style="margin-bottom:6px"><em>No previous report found in this folder - this scan is the baseline. Use "Compare Baseline JSON" to diff against any earlier report.</em></div>';
+      return;
+    }
     const d = h.scoreDelta >= 0 ? '+' + h.scoreDelta : String(h.scoreDelta);
     let hh = '<div class="card"><h2 style="margin-top:0">Changes since previous scan</h2><div class="sub" style="margin-bottom:8px">Previous report: ' + esc(h.previousReport) + ' &middot; score ' + esc(h.previousScore) + ' &rarr; ' + esc(h.currentScore) + ' (' + esc(d) + ')</div><ul class="hist">';
     if (!arr(h.newIssues).length && !arr(h.resolved).length) hh += '<li>No changes since the previous scan.</li>';
@@ -1554,16 +1562,21 @@ const DATA = __REPORT_DATA__;
     arr(h.resolved).forEach(r => { hh += '<li class="res">RESOLVED: ' + esc(r.name) + ' (was ' + esc(r.previous) + ')</li>'; });
     hh += '</ul></div>';
     hist.innerHTML = hh;
-  } else {
-    hist.innerHTML = '<div class="card" style="margin-bottom:6px"><em>No previous report found in this folder - this scan is the baseline.</em></div>';
   }
+  renderHistory(DATA.history);
   const rank = {Bad:0, Warning:1, Error:2};
   const issues = DATA.checks.filter(c => c.status !== 'Good').sort((a,b) => rank[a.status] - rank[b.status]);
   const prio = document.getElementById('prio');
   if (!issues.length) prio.innerHTML = '<li>No issues found. Excellent posture!</li>';
   else prio.innerHTML = issues.slice(0,5).map(c => '<li class="' + c.status.toLowerCase() + '"><span class="badge ' + S[c.status][1] + '">' + S[c.status][0] + '</span> <b>' + esc(c.name) + '</b> - ' + esc(c.message) + (c.remediation ? '<div class="fix">Fix: ' + esc(c.remediation) + '</div>' : '') + '</li>').join('');
   const list = document.getElementById('list');
-  let filterMode = 'all', query = '';
+  let filterMode = 'all', fwMode = '', query = '';
+  const filterBtns = [['f-all','all'],['f-issues','issues'],['f-bad','bad'],['f-warn','warning']];
+  function setFilter(mode){
+    filterMode = mode;
+    filterBtns.forEach(([id,m]) => document.getElementById(id).classList.toggle('active', m === mode));
+    draw();
+  }
   function draw(){
     const q = query.toLowerCase();
     let html = '', shown = 0;
@@ -1572,21 +1585,55 @@ const DATA = __REPORT_DATA__;
     for (const cat of cats) {
       const items = DATA.checks.filter(c => c.category === cat).filter(c => {
         const ctrlText = c.controls ? [c.controls.cis, c.controls.nis2, c.controls.iso27001].join(' ') : '';
-        return (filterMode === 'all' || c.status !== 'Good') && (!q || (c.name + ' ' + c.message + ' ' + (c.remediation || '') + ' ' + ctrlText).toLowerCase().indexOf(q) >= 0);
+        const statusOk = filterMode === 'all' || (filterMode === 'issues' && c.status !== 'Good') || (filterMode === 'bad' && c.status === 'Bad') || (filterMode === 'warning' && c.status === 'Warning');
+        const fwOk = !fwMode || Boolean(c.controls && c.controls[fwMode]);
+        return statusOk && fwOk && (!q || (c.name + ' ' + c.message + ' ' + (c.remediation || '') + ' ' + ctrlText).toLowerCase().indexOf(q) >= 0);
       });
       if (!items.length) continue;
       shown += items.length;
       html += '<div class="group"><h3>' + esc(cat) + '</h3><div class="card" style="padding:0;overflow:hidden">' + items.map(c => {
         const ctrl = c.controls ? '<div class="sub" style="margin-top:4px;font-size:12px">' + esc([c.controls.cis, c.controls.nis2, c.controls.iso27001].filter(Boolean).join(' / ')) + '</div>' : '';
-        return '<div class="row"><div><span class="badge ' + S[c.status][1] + '">' + S[c.status][0] + '</span></div><div class="name">' + esc(c.name) + ctrl + '</div><div class="msg">' + esc(c.message) + ((c.status !== 'Good' && c.remediation) ? '<div class="fix">Fix: ' + esc(c.remediation) + '</div>' : '') + '</div></div>';
+        const copyBtn = (c.status !== 'Good' && c.remediation) ? ' <button class="btn copy-fix" data-fix="' + esc(c.remediation) + '" style="padding:2px 8px;font-size:11px;margin-left:6px">Copy Fix</button>' : '';
+        return '<div class="row"><div><span class="badge ' + S[c.status][1] + '">' + S[c.status][0] + '</span></div><div class="name">' + esc(c.name) + ctrl + '</div><div class="msg">' + esc(c.message) + ((c.status !== 'Good' && c.remediation) ? '<div class="fix">Fix: ' + esc(c.remediation) + copyBtn + '</div>' : '') + '</div></div>';
       }).join('') + '</div></div>';
     }
     list.innerHTML = html || '<div class="card">No checks match this filter.</div>';
+    list.querySelectorAll('.copy-fix').forEach(btn => {
+      btn.onclick = function(){
+        if (navigator.clipboard) navigator.clipboard.writeText(btn.dataset.fix || '');
+        btn.textContent = 'Copied';
+        setTimeout(() => { btn.textContent = 'Copy Fix'; }, 1200);
+      };
+    });
     document.getElementById('foot').innerHTML = shown + ' of ' + DATA.checks.length + ' checks shown  |  generated ' + gen.toLocaleString() + '  |  Windows-Security-Checks v' + DATA.version + (DATA.demo ? '  |  demo data' : '') + '<br>Created by <a href="https://www.shenouda.nl" target="_blank" rel="noopener">Joe Shenouda</a> &middot; <a href="https://www.shenouda.nl" target="_blank" rel="noopener">shenouda.nl</a>';
   }
-  document.getElementById('f-all').onclick = function(){ filterMode = 'all'; document.getElementById('f-all').classList.add('active'); document.getElementById('f-issues').classList.remove('active'); draw(); };
-  document.getElementById('f-issues').onclick = function(){ filterMode = 'issues'; document.getElementById('f-issues').classList.add('active'); document.getElementById('f-all').classList.remove('active'); draw(); };
-  document.getElementById('q').oninput = function(e){ query = e.target.value; draw(); };
+  filterBtns.forEach(([id,m]) => { document.getElementById(id).onclick = () => setFilter(m); });
+  document.getElementById('f-fw').onchange = e => { fwMode = e.target.value; draw(); };
+  document.getElementById('q').oninput = e => { query = e.target.value; draw(); };
+  document.getElementById('base-file').onchange = function(e){
+    const f = e.target.files && e.target.files[0];
+    if (!f) return;
+    f.text().then(txt => {
+      const prev = JSON.parse(txt);
+      const pm = {};
+      (prev.checks || []).forEach(c => { pm[c.name] = c.status; });
+      const newIssues = [], resolved = [];
+      (DATA.checks || []).forEach(c => {
+        const ps = pm[c.name] || 'Missing';
+        if (c.status !== 'Good' && (ps === 'Good' || ps === 'Missing')) newIssues.push({name:c.name, status:c.status});
+        else if (c.status === 'Good' && ps !== 'Good' && ps !== 'Missing') resolved.push({name:c.name, previous:ps});
+      });
+      renderHistory({previousReport: f.name, previousScore: prev.score || 0, currentScore: DATA.score, scoreDelta: DATA.score - (prev.score || 0), newIssues, resolved});
+    }).catch(() => {});
+  };
+  document.getElementById('dl-fix').onclick = function(){
+    const lines = ['#Requires -RunAsAdministrator', '# Windows-Security-Checks Hardening Plan for ' + DATA.computer, '# Preview safe fixes first: .\\check.ps1 -Fix -WhatIf', ''];
+    issues.forEach(c => { lines.push('# [' + c.status.toUpperCase() + '] ' + c.name); if (c.remediation) lines.push('# Fix: ' + c.remediation); lines.push(''); });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([lines.join('\n')], {type:'text/plain'}));
+    a.download = 'hardening_plan_' + (DATA.computer || 'host') + '.ps1';
+    a.click();
+  };
   draw();
 })();
 </script>

@@ -94,10 +94,11 @@ Notes from real use:
 
 Every run ends with a **security score from 0 to 100** and a letter **grade (A-F)**, a score per category, and a prioritised **"Fix first"** list with a concrete remediation hint for each failing check.
 
-- **HTML dashboard** (default): a single self-contained file with a score ring, category score bars, the fix-first list, filter buttons (All / Issues only), instant search over checks, messages and fixes, and a **Print / Save PDF** button.
+- **HTML dashboard** (default): a single self-contained file with a score ring, category score bars, the fix-first list, severity pills (`All` / `Issues only` / `Bad` / `Warning`), compliance framework filter (`CIS` / `NIS2` / `ISO 27001`), instant search, **1-click Copy Fix**, **Download Fix Plan (`.ps1`)**, live **Compare Baseline JSON** drift diffing, and a **Print / Save PDF** button.
+- **Fleet Posture & Baseline Drift Workbench** (`docs/fleet-workbench.html`): zero-upload browser studio to load multiple `SecurityReport_*.json` exports, score CIS/NIS2/ISO 27001 readiness across hosts, diff baseline snapshots, and export a fleet hardening `.ps1` plan.
 - **Text report** (default): the classic plain-text report, now with the score header and a `Fix:` line for every non-good check.
-- **JSON** (`-Format Json`): machine-readable output with `score`, `grade`, `rating`, `counts`, `categories`, `history` and a `checks` array (`category`, `name`, `status`, `message`, `remediation`).
-- **CSV** (`-Format Csv`): one row per check with `Category, Check, Status, Message, Remediation` - ready for Excel or a ticketing import.
+- **JSON** (`-Format Json`): machine-readable output with `score`, `grade`, `rating`, `counts`, `categories`, `history` and a `checks` array (`category`, `name`, `status`, `message`, `remediation`, `controls`).
+- **CSV** (`-Format Csv`): one row per check with `Category, Check, Status, Message, Remediation, CIS, NIS2, ISO27001` - ready for Excel or a ticketing import.
 
 Scores: Good = 1 point, Warning = 0.5, Bad = 0 (Error results are shown but not scored). Grade bands: A >= 90, B >= 80, C >= 70, D >= 60, F below.
 

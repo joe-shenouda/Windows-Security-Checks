@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>Windows-Security-Checks — Fleet Posture &amp; Baseline Drift Workbench</title>
+  <style>
+    :root { --bg:#070d1b; --panel:#0f1930; --card:#14223f; --border:rgba(148,178,255,.18); --text:#eef3ff; --muted:#9fb1d6; --accent:#38bdf8; --ok:#22c55e; --warn:#f59e0b; --bad:#ef4444; }
+    * { box-sizing:border-box; }
+    body { margin:0; font-family:system-ui,-apple-system,Segoe UI,sans-serif; background:var(--bg); color:var(--text); padding:24px; line-height:1.5; }
+    .wrap { max-width:1200px; margin:0 auto; }
+    header { display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:12px; border-bottom:1px solid var(--border); padding-bottom:16px; margin-bottom:18px; }
+    .btn { display:inline-flex; align-items:center; gap:6px; padding:8px 14px; border-radius:8px; background:var(--card); border:1px solid var(--border); color:var(--text); cursor:pointer; font-size:0.86rem; text-decoration:none; }
+    .btn.primary { background:var(--accent); color:#04142b; border-color:transparent; font-weight:700; }
+    .kpis { display:grid; grid-template-columns:repeat(auto-fit,minmax(180px,1fr)); gap:12px; margin-bottom:18px; }
+    .kpi, .panel { background:var(--panel); border:1px solid var(--border); border-radius:12px; padding:14px; }
+    .kpi-l { font-size:0.75rem; text-transform:uppercase; color:var(--muted); }
+    .kpi-v { font-size:1.6rem; font-weight:700; color:var(--accent); }
+    .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:14px; margin-bottom:16px; }
+    @media(max-width:860px){ .grid2 { grid-template-columns:1fr; } }
+    table { width:100%; border-collapse:collapse; font-size:0.88rem; }
+    th, td { padding:9px 10px; border-bottom:1px solid var(--border); text-align:left; }
+    th { color:var(--accent); font-size:0.78rem; text-transform:uppercase; }
+    .bar-bg { height:10px; background:#091124; border-radius:999px; overflow:hidden; margin:6px 0; }
+    .bar-fill { height:100%; border-radius:999px; }
+    .badge { padding:2px 8px; border-radius:6px; font-size:0.75rem; font-weight:700; }
+    .badge.bad { background:rgba(239,68,68,.2); color:#fca5a5; }
+    .badge.warn { background:rgba(245,158,11,.2); color:#fcd34d; }
+    .badge.ok { background:rgba(34,197,94,.2); color:#86efac; }
+    pre { background:#060b16; border:1px solid var(--border); border-radius:8px; padding:12px; overflow:auto; max-height:300px; font-size:0.8rem; color:#dbe7ff; }
+    .muted { color:var(--muted); font-size:0.84rem; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1 style="margin:0;font-size:1.55rem;">Fleet Posture &amp; Baseline Drift Workbench</h1>
+        <div class="muted">100% client-side offline analyzer for <code>SecurityReport_*.json</code> exports (zero uploads).</div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px;">
+        <label class="btn primary">Load Host JSONs <input id="fleetFiles" type="file" accept=".json" multiple hidden></label>
+        <button class="btn" id="demoBtn" type="button">Load 3-Host Sample Fleet</button>
+        <button class="btn" id="dlPs1Btn" type="button">Download Hardening Plan (.ps1)</button>
+        <a class="btn" href="./index.html">Back to Overview</a>
+      </div>
+    </header>
+
+    <div class="kpis" id="kpis"></div>
+
+    <div class="grid2">
+      <div class="panel">
+        <h2 style="margin:0 0 10px;font-size:1rem;">Compliance Readiness (CIS / NIS2 / ISO 27001)</h2>
+        <div id="complianceBars"></div>
+      </div>
+      <div class="panel">
+        <h2 style="margin:0 0 10px;font-size:1rem;">Baseline Drift Diff (Select Two Hosts / Snapshots)</h2>
+        <div style="display:flex;gap:8px;margin-bottom:10px;">
+          <select id="baseSel" style="flex:1;padding:7px;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:8px;"></select>
+          <select id="curSel" style="flex:1;padding:7px;background:var(--card);color:var(--text);border:1px solid var(--border);border-radius:8px;"></select>
+        </div>
+        <div id="driftOut"></div>
+      </div>
+    </div>
+
+    <div class="panel" style="margin-bottom:16px;">
+      <h2 style="margin:0 0 10px;font-size:1rem;">Fleet Host Scorecard &amp; Recurring Issues</h2>
+      <div id="hostTable"></div>
+      <div id="issueTable" style="margin-top:14px;"></div>
+    </div>
+
+    <div class="panel">
+      <h2 style="margin:0 0 8px;font-size:1rem;">Generated PowerShell Hardening Plan</h2>
+      <pre id="ps1Preview"></pre>
+    </div>
+  </div>
+  <script type="module">
+    import {
+      SAMPLE_FLEET_REPORTS,
+      computeFleetSummary,
+      computeComplianceScorecard,
+      diffBaselineReports,
+      generateRemediationScript,
+    } from './workbench.js';
+
+    let REPORTS = structuredClone(SAMPLE_FLEET_REPORTS);
+    const el = (id) => document.getElementById(id);
+    const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+    function renderDrift() {
+      const b = REPORTS[Number(el('baseSel').value)] || REPORTS[0];
+      const c = REPORTS[Number(el('curSel').value)] || REPORTS[REPORTS.length - 1];
+      if (!b || !c) { el('driftOut').innerHTML = '<div class="muted">Load at least two reports to compare drift.</div>'; return; }
+      const d = diffBaselineReports(b, c);
+      const deltaStr = d.scoreDelta >= 0 ? `+${d.scoreDelta}` : String(d.scoreDelta);
+      el('driftOut').innerHTML = `
+        <div style="margin-bottom:8px;"><b>${esc(d.baselineHost)}</b> (${d.previousScore}) &rarr; <b>${esc(d.currentHost)}</b> (${d.currentScore}) · Delta: <span class="badge ${d.scoreDelta >= 0 ? 'ok' : 'bad'}">${deltaStr}</span></div>
+        <div class="muted">${d.regressions.length} regression(s) · ${d.resolved.length} resolved · ${d.stillOpen.length} still open</div>
+        <ul style="margin:8px 0 0;padding-left:18px;font-size:0.84rem;">
+          ${d.regressions.map((x) => `<li style="color:#fca5a5;">REGRESSION: ${esc(x.name)} (${esc(x.previous)} &rarr; ${esc(x.current)})</li>`).join('')}
+          ${d.resolved.map((x) => `<li style="color:#86efac;">RESOLVED: ${esc(x.name)} (was ${esc(x.previous)})</li>`).join('')}
+          ${(!d.regressions.length && !d.resolved.length) ? '<li class="muted">No status changes between selected snapshots.</li>' : ''}
+        </ul>`;
+    }
+
+    function renderAll() {
+      const sum = computeFleetSummary(REPORTS);
+      const comp = computeComplianceScorecard(REPORTS);
+      const ps1 = generateRemediationScript(REPORTS);
+
+      el('kpis').innerHTML = `
+        <div class="kpi"><div class="kpi-l">Hosts Analyzed</div><div class="kpi-v">${sum.hostCount}</div></div>
+        <div class="kpi"><div class="kpi-l">Fleet Average Score</div><div class="kpi-v">${sum.avgScore}/100</div></div>
+        <div class="kpi"><div class="kpi-l">Fleet Grade</div><div class="kpi-v">${esc(sum.fleetGrade)}</div></div>
+        <div class="kpi"><div class="kpi-l">Unique Open Issues</div><div class="kpi-v">${sum.topRecurringIssues.length}</div></div>`;
+
+      el('complianceBars').innerHTML = comp.map((f) => {
+        const col = f.pct >= 85 ? 'var(--ok)' : (f.pct >= 65 ? 'var(--warn)' : 'var(--bad)');
+        return `<div style="margin-bottom:10px;"><div style="display:flex;justify-content:space-between;font-size:0.86rem;"><b>${esc(f.label)}</b><span>${f.pct}% (Grade ${esc(f.grade)})</span></div>
+          <div class="bar-bg"><div class="bar-fill" style="width:${f.pct}%;background:${col}"></div></div>
+          <div class="muted">${f.failingChecks} non-passing check(s) across ${f.totalEvaluated} mapped evaluations</div></div>`;
+      }).join('');
+
+      el('hostTable').innerHTML = `<table><thead><tr><th>Host</th><th>Score</th><th>Grade</th><th>Bad</th><th>Warning</th><th>Good</th></tr></thead><tbody>` +
+        sum.hosts.map((h) => `<tr><td><b>${esc(h.computer)}</b></td><td>${h.score}/100</td><td><span class="badge ${h.score >= 80 ? 'ok' : (h.score >= 65 ? 'warn' : 'bad')}">${esc(h.grade)}</span></td><td>${h.bad}</td><td>${h.warning}</td><td>${h.good}</td></tr>`).join('') +
+        `</tbody></table>`;
+
+      el('issueTable').innerHTML = sum.topRecurringIssues.length
+        ? `<table><thead><tr><th>Failing Check</th><th>Severity</th><th>Affected Hosts</th><th>Remediation Hint</th></tr></thead><tbody>` +
+          sum.topRecurringIssues.map((i) => `<tr><td><b>${esc(i.name)}</b></td><td><span class="badge ${i.severity === 'Bad' ? 'bad' : 'warn'}">${esc(i.severity)}</span></td><td>${esc(i.hosts.join(', '))}</td><td><code>${esc(i.remediation || 'See check details')}</code></td></tr>`).join('') +
+          `</tbody></table>`
+        : '<div class="muted">Zero open issues across the fleet.</div>';
+
+      el('ps1Preview').textContent = ps1;
+      const opts = REPORTS.map((r, idx) => `<option value="${idx}">${esc(r.computer || 'Report #' + (idx + 1))} (${r.score}/100)</option>`).join('');
+      el('baseSel').innerHTML = opts;
+      el('curSel').innerHTML = opts;
+      if (REPORTS.length > 1) el('curSel').value = String(REPORTS.length - 1);
+      renderDrift();
+    }
+
+    el('baseSel').addEventListener('change', renderDrift);
+    el('curSel').addEventListener('change', renderDrift);
+    el('demoBtn').addEventListener('click', () => { REPORTS = structuredClone(SAMPLE_FLEET_REPORTS); renderAll(); });
+    el('fleetFiles').addEventListener('change', async (e) => {
+      const loaded = [];
+      for (const f of e.target.files || []) {
+        try { loaded.push(JSON.parse(await f.text())); } catch {}
+      }
+      if (loaded.length) { REPORTS = loaded; renderAll(); }
+    });
+    el('dlPs1Btn').addEventListener('click', () => {
+      const blob = new Blob([generateRemediationScript(REPORTS)], { type: 'text/plain' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = 'windows_hardening_plan.ps1';
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 1500);
+    });
+    renderAll();
+  </script>
+</body>
+</html>
