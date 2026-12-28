@@ -5,7 +5,7 @@ Project page: [www.shenouda.nl/windows-security-checks](https://www.shenouda.nl/
 [![OpenSSF Scorecard](https://raw.githubusercontent.com/joe-shenouda/joe-shenouda/main/assets/badges/scorecard-Windows-Security-Checks.svg)](https://securityscorecards.dev/viewer/?uri=github.com/joe-shenouda/Windows-Security-Checks)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 [![CI](https://github.com/joe-shenouda/Windows-Security-Checks/actions/workflows/validate.yml/badge.svg?branch=main)](https://github.com/joe-shenouda/Windows-Security-Checks/actions/workflows/validate.yml)
-[![Live demo](https://img.shields.io/badge/Live%20demo-online-2ea44f?style=flat-square)](https://joe-shenouda.github.io/Windows-Security-Checks/)
+[![Live demo](https://img.shields.io/badge/Live%20demo-online-2ea44f?style=flat-square)](https://www.shenouda.nl/windows-security-checks/workbench/)
 [![Donate with PayPal](https://img.shields.io/badge/Donate-PayPal-blue)](https://www.paypal.com/donate/?business=P9L4Y9YQYEW3Y&no_recurring=0&currency_code=EUR)
 
 **v3.0 additions:** local Administrators review, Defender exclusions, BitLocker recovery key protectors, AppLocker/WDAC status, TLS protocol settings and inbound firewall rule review, plus a status-distribution chart in the HTML report.
