@@ -1,0 +1,76 @@
+name: Build Windows Exe
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing release tag to build the exe for (e.g. v3.1.0)"
+        required: true
+        type: string
+  release:
+    types: [published]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-exe-${{ inputs.tag || github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build-exe:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.tag || github.ref_name }}
+
+      - name: Build standalone exe with PS2EXE
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $modPath = Join-Path $env:RUNNER_TEMP 'ps2exe-module'
+          Save-Module -Name ps2exe -RequiredVersion 1.0.18 -Path $modPath -Force
+          $manifest = Get-ChildItem -Path $modPath -Recurse -Filter 'ps2exe.psd1' | Select-Object -First 1
+          if (-not $manifest) { throw 'ps2exe manifest not found' }
+          Import-Module $manifest.FullName -Force
+          $m = Select-String -Path .\check.ps1 -Pattern '\$scriptVersion\s*=\s*''([^'']+)''' | Select-Object -First 1
+          if (-not $m) { throw 'Could not read scriptVersion from check.ps1' }
+          $version = $m.Matches[0].Groups[1].Value
+          $fileVersion = if ($version -match '^\d+\.\d+$') { "$version.0.0" } else { $version }
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Invoke-PS2EXE -inputFile .\check.ps1 -outputFile .\dist\Windows-Security-Checks.exe -x64 -STA -title 'Windows-Security-Checks' -description 'Windows 11 security posture checks, reporting and hardening recommendations' -company 'Joe Shenouda' -product 'Windows-Security-Checks' -copyright 'Copyright (c) Joe Shenouda' -version $fileVersion
+          Get-Item .\dist\Windows-Security-Checks.exe | Select-Object FullName, Length, @{n='FileVersion';e={$_.VersionInfo.FileVersion}} | Format-List
+
+      - name: Smoke-test exe in demo mode
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          New-Item -ItemType Directory -Force -Path smoke | Out-Null
+          & .\dist\Windows-Security-Checks.exe -Demo -NoPause -OutputDir .\smoke -Format Json
+          if ($LASTEXITCODE -ne 0) { throw "exe exited with $LASTEXITCODE" }
+          $report = Get-ChildItem .\smoke -Filter 'SecurityReport_demo_*.json' | Select-Object -First 1
+          if (-not $report) { throw 'Demo report was not generated' }
+          $json = Get-Content -LiteralPath $report.FullName -Raw | ConvertFrom-Json
+          Write-Host ("Smoke report: {0} checks, version {1}" -f $json.checks.Count, $json.version)
+          if ($json.checks.Count -lt 1) { throw 'Report has no checks' }
+
+      - name: Attach exe, PS1 and checksums to release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $exeHash = (Get-FileHash .\dist\Windows-Security-Checks.exe -Algorithm SHA256).Hash.ToLower()
+          Copy-Item .\check.ps1 .\dist\check.ps1
+          $ps1Hash = (Get-FileHash .\dist\check.ps1 -Algorithm SHA256).Hash.ToLower()
+          @("$exeHash  Windows-Security-Checks.exe", "$ps1Hash  check.ps1") | Set-Content -Encoding ascii .\dist\SHA256SUMS.txt
+          $existing = @(gh release view $env:TAG --json assets --jq '.assets[].name')
+          if ($existing -contains 'check.ps1') {
+            "$exeHash  Windows-Security-Checks.exe" | Set-Content -Encoding ascii .\dist\SHA256SUMS-exe.txt
+            gh release upload $env:TAG .\dist\Windows-Security-Checks.exe .\dist\SHA256SUMS-exe.txt --clobber
+          } else {
+            gh release upload $env:TAG .\dist\Windows-Security-Checks.exe .\dist\check.ps1 .\dist\SHA256SUMS.txt --clobber
+          }
