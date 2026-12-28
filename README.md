@@ -14,9 +14,9 @@ A PowerShell script that checks the security posture of a Windows system and wri
 
 Created by Joe Shenouda (www.shenouda.nl)
 
-![Windows-Security-Checks HTML dashboard with demo data](screenshot.png)
+![Windows-Security-Checks Fleet Posture & Baseline Drift Workbench with a 3-host sample fleet](screenshot.png)
 
-![Terminal demo: .\check.ps1 -Demo](terminal-demo.gif)
+![Terminal demo: .\check.ps1 -Demo showing the posture score and upgraded dashboard, plus the offline fleet workbench](terminal-demo.gif)
 
 ## What it checks
 
