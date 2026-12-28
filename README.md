@@ -8,6 +8,8 @@ Project page: [www.shenouda.nl/windows-security-checks](https://www.shenouda.nl/
 [![Live demo](https://img.shields.io/badge/Live%20demo-online-2ea44f?style=flat-square)](https://www.shenouda.nl/windows-security-checks/workbench/)
 [![Donate with PayPal](https://img.shields.io/badge/Donate-PayPal-blue)](https://www.paypal.com/donate/?business=P9L4Y9YQYEW3Y&no_recurring=0&currency_code=EUR)
 
+**v3.1 additions:** CIS, NIS2 and ISO 27001 control mappings, SARIF export, `-MergeReports` fleet report merging, and an interactive HTML hardening dashboard with the Fleet Posture & Baseline Drift Workbench.
+
 **v3.0 additions:** local Administrators review, Defender exclusions, BitLocker recovery key protectors, AppLocker/WDAC status, TLS protocol settings and inbound firewall rule review, plus a status-distribution chart in the HTML report.
 
 A PowerShell script that checks the security posture of a Windows system and writes the result to a text report. It covers platform security, endpoint protection, access control and policy hardening, and it is built for Windows 11.

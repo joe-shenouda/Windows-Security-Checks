@@ -765,7 +765,7 @@ function Get-FirewallRulesStatus {
 
 # --- Main script ---
 
-$scriptVersion = '3.0'
+$scriptVersion = '3.1'
 
 function Get-RemediationHint {
     param([string]$Name)
