@@ -132,9 +132,15 @@
         : '<div class="muted">Zero open issues across the fleet.</div>';
 
       el('ps1Preview').textContent = ps1;
-      const opts = REPORTS.map((r, idx) => `<option value="${idx}">${esc(r.computer || 'Report #' + (idx + 1))} (${r.score}/100)</option>`).join('');
-      el('baseSel').innerHTML = opts;
-      el('curSel').innerHTML = opts;
+      for (const id of ['baseSel', 'curSel']) {
+        const sel = el(id);
+        sel.replaceChildren(...REPORTS.map((r, idx) => {
+          const opt = document.createElement('option');
+          opt.value = String(idx);
+          opt.textContent = (r.computer || 'Report #' + (idx + 1)) + ' (' + r.score + '/100)';
+          return opt;
+        }));
+      }
       if (REPORTS.length > 1) el('curSel').value = String(REPORTS.length - 1);
       renderDrift();
     }
